@@ -13,7 +13,7 @@
 ## 用法
 
 ```sh
-cd projects/ember-web
+cd projects/ember-fc
 
 # 打包新版本（自动取现存最高版本作基线）
 ./scripts/pack_ihw_image.py --version 3.16.78
@@ -34,7 +34,7 @@ cd projects/ember-web
 OK  ihw-server-3.16.78-linux-amd64.tar.gz
     49.1 MB, 31 layers
     sha256 b7150ff66a134101485576267b4850814eaa470053efb7a187aa5f02c74d54ed
-    /app/working/workspaces/rjkf/projects/ember-web/dist-packages/...
+    /app/working/workspaces/rjkf/projects/ember-fc/dist-packages/...
 ```
 
 ## 脚本做了什么

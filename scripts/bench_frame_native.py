@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-ROOT = "/app/working/workspaces/rjkf/projects/ember-web"
+ROOT = "/app/working/workspaces/rjkf/projects/ember-fc"
 sys.path.insert(0, ROOT)
 
 # 直接用官方 Web 构建产物里的 wasm？不行，我们要的是原生计时。

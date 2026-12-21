@@ -2,7 +2,7 @@
 import asyncio, sys, pathlib, tempfile, shutil, base64, functools, http.server, threading, subprocess
 from playwright.async_api import async_playwright
 
-ROOT = pathlib.Path('/app/working/workspaces/rjkf/projects/ember-web/ember-web')
+ROOT = pathlib.Path('/app/working/workspaces/rjkf/projects/ember-fc/ember-web')
 SERVICE = ROOT.parent / 'ihw-server'
 
 async def main():
