@@ -1,0 +1,3508 @@
+/* ==================================================================
+ * 8 位点阵字体：Press Start 2P
+ *
+ * 字体文件本地内置（public/fonts/），不走 Google Fonts CDN ——
+ * 本项目是纯静态、要能内网离线跑，构建产物里不能有外部依赖。
+ *
+ * 只取 latin 子集（12.5KB）：顶栏标题是 "Ember FC"，纯拉丁字符。
+ * 这个字体没有中文字形，中文标题不能套用它。
+ *
+ * 许可：SIL Open Font License 1.1，可自由内嵌分发；
+ * 许可证全文随字体放在 public/fonts/OFL.txt。
+ * ------------------------------------------------------------------ */
+@font-face {
+  font-family: 'Press Start 2P';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  /* 用的是**横向压缩 82%** 的改版（press-start-2p-tall.woff2）。
+     原版是 8×8 正方格，字看起来偏宽偏"扁"；手机窄屏上尤其明显。
+
+     为什么不能直接用 transform: scaleY() 或 font-stretch 拉高：
+     那样会让点阵块变成非整数像素（如 2.5px 高），浏览器亚像素缩放后
+     方块边缘糊掉 —— 就是之前「字体太扁」那个坑的同一个根因。
+
+     所以改成**改字体文件本身**：纵向坐标一格不动（保持 125 步进 × 8 格），
+     只把横向坐标压到 82%（横向步进 125 → 102.5 四舍五入为整数，
+     实测坐标全为整数：E 宽 718、高 875）。
+     这样纵向 8 格 × 横向 8 格的整数网格完整保留，渲染依旧锐利，
+     而视觉上字就"长高"了 —— 实际是变窄，观感是纵向拉长。
+
+     档位选择（2026-12-10 先生对比四档后选 3 号）：
+       100% 比 1.00 正方 / 88% 比 0.88 / **82% 比 0.82 ←当前** / 75% 比 0.75
+
+     字体用 fontTools 生成（脚本 make_tall.py），原始文件
+     press-start-2p-latin.woff2 保留在目录里，OFL 许可证允许修改与
+     再分发（改版仍需沿用 OFL，见同目录 OFL.txt）。 */
+  src: url('/fonts/press-start-2p-tall.woff2') format('woff2');
+  /* 只声明 latin 范围，避免浏览器拿它去渲染中文时回退错乱 */
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6,
+    U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ==================================================================
+ * 主题：单套暗色
+ *
+ * 所有颜色收敛到这里，组件只引用 var(--xxx)。
+ *
+ * 原来是「暗色 / 亮色」双主题，靠 html[data-theme] 切换。现在界面统一
+ * 为暗色复古机身，亮色那一套变量块与顶栏切换按钮已一并移除。
+ *
+ * 配色语言：机箱深灰（注塑件）+ 蚀刻丝印字 + 语义指示灯色。
+ * 语义色一色一义，不交叉复用 —— 详见下面的 --sem-* 组。
+ *
+ * 有意不受任何主题影响的：
+ *   · 触屏手柄的木纹机身（木色本该是木色）
+ *   · 3D 电视外壳（WebGL 着色器内的颜色，CSS 变量管不到）
+ *   · 纯黑遮罩与投影（rgba(0,0,0,x) 原样保留）
+ * ================================================================== */
+
+:root {
+  --bg-base: #181d24;
+  --bg-surface: #232a32;
+  --bg-inset: #222931;
+  --border: #414a54;
+  --border-strong: #57616c;
+  --text-bright: #ecf1f6;
+  --text-primary: #d8dfe6;
+  --text-muted: #a3adb7;
+  --text-dim: #8a94a0;
+  --accent: #58a6ff;
+  --accent-strong: #1f6feb;
+  --accent-hover: #388bfd;
+  --accent-soft: #79c0ff;
+  --success: #238636;
+  --success-text: #7ee787;
+  --warning: #d29922;
+  --warning-deep: #9e6a03;
+  --danger: #f85149;
+  --danger-text: #ff7b72;
+  --white: #fff;
+  --power-off-icon: #4a5568;
+  --power-off-sub: #586069;
+  --tag-learn-bg: #3d2b00;
+  --bg-surface-a72: rgba(32, 39, 48, 0.72);
+  --bg-surface-a78: rgba(22, 27, 34, 0.78);
+  --bg-surface-a55: rgba(22, 27, 34, 0.55);
+  --text-muted-a28: rgba(139, 148, 158, 0.28);
+  --accent-hover-a12: rgba(56, 139, 253, 0.12);
+  --border-a80: rgba(48, 54, 61, 0.8);
+  --danger-a22: rgba(248, 81, 73, 0.133333);
+  --warning-deep-a22: rgba(158, 106, 3, 0.133333);
+  --success-a33: rgba(35, 134, 54, 0.2);
+  --bg-surface-acc: rgba(22, 27, 34, 0.8);
+  --white-a44: rgba(255, 255, 255, 0.266667);
+
+  /* ---- 机箱材质（复古改造版接入）----
+     凸起 = 键帽/面板；凹陷 = 凹槽/屏幕舱/滑块槽。
+     这两个组合原来散落在每条按钮的 box-shadow 里，现在收敛成变量，
+     改一处全站生效。数值参考真实注塑件的边缘高光与底部暗沉。 */
+  --bevel: inset 0 1px rgba(255,255,255,.13), inset 0 -2px rgba(6,10,14,.44);
+  --debevel: inset 0 2px 7px rgba(0, 0, 0, 0.62), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  /* 键帽：上亮下暗的竖向渐变 + 底边厚边，模拟机械键的行程 */
+  --key-bg: linear-gradient(180deg,#4e575f,#383f48);
+  --key-bg-hover: linear-gradient(180deg,#5a646f,#404a54);
+  --key-bg-active: linear-gradient(180deg,#39414a,#2b3239);
+  --key-border: #272d34;
+  --key-edge: #1b2026;
+  --key-ink: var(--text-primary);
+  /* 语义色：一色一义，不交叉复用 */
+  --sem-power: #ffb020;   /* 电源 / 待机 */
+  --sem-run: #3bf08a;     /* 正在运行 */
+  --sem-danger: #e5484d;  /* 危险动作 */
+  --sem-focus: #7dcfdd;   /* 选中 / 焦点 */
+  /* 蚀刻字：面板上印上去的丝印文字 */
+  --etch: #a9b3bc;
+  /* ---- 品牌标题的 80s 霓虹配色（2026-12-10 先生选定 E 方案）----
+     不是随便挑的青色，是「合成波 / 80 年代街机招牌」那套经典撞色：
+       主体色  青蓝 #00e5ff，像通电的霓虹管
+       错位影  品红 #ff2d95，往右下错开 2px
+
+     两个色是**互补撞色**，在暗底上互相顶亮度，所以看起来会"发光"，
+     而不是单纯的两个颜色叠着。
+
+     错位影为什么是 2px 而不是 1px：这个字体一格点阵块在 16px 字号下是
+     2px。错位量取**点阵块的整数倍**，投影才能对齐到格子边缘，
+     像素结构不被破坏。取 1px 会落在半格上，看着像没对焦。 */
+  --brand-neon: #00e5ff;
+  --brand-neon-shadow: #ff2d95;
+  --brand-neon-glow: rgba(0, 229, 255, 0.5);
+  /* 面板与机箱之间的接缝：比 border 更暗，两条面板相邻时能看出分界 */
+  --seam-line: #393f49;
+}
+/* ==========================================================================
+   Ember FC 界面样式
+   --------------------------------------------------------------------------
+   布局（桌面）
+     .app        纵向铺满视口
+       .topbar   顶栏：品牌 + 状态 + 帧率 + 抽屉开关
+       .stage    横向：左画面 / 右侧栏
+         .screen-area  画面区，canvas 居中且固定 4:3
+         .sidebar      右侧面板（280px）
+       .bottombar 底部按键说明
+
+   布局（移动端 ≤820px）
+     .sidebar 变成底部抽屉，由底栏右侧的「面板」按钮收起/展开。
+
+   配色沿用 fceux-web：底 var(--bg-base) / 面 var(--bg-surface) / 线 var(--border) / 字 var(--text-primary)
+   ========================================================================== */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  /* 禁止橡皮筋和滚动链：软键盘弹出时页面绝不能被推走 */
+  overscroll-behavior: none;
+}
+
+/* body 钉死在视口上，高度锁在「无软键盘时」的基准高度。
+   手机软键盘弹出时，可见区从底部被吃掉一截，而浏览器还会尝试滚动
+   页面去露出聚焦的输入框 —— 结果是下半部分藏到键盘后面、顶栏被推出视野。
+   body 用 fixed 定位（滚动无效），再由 --app-shift 把内容整体上移
+   键盘占掉的高度，顶栏就重新回到可见区顶部。 */
+body {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-h, 100%);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+/* 键盘弹出时可见区变矮 → --app-h 变小 → 整页收缩，
+   各栏按新的高度重新排布，画面自动缩小到剩余空间，
+   顶栏始终在 y=0，不会被推出屏幕。 */
+
+#root {
+  height: 100%;
+}
+
+/* .app 用父级百分比即可：body 已经钉在视口上 */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  /* 提示条用 absolute 悬浮，定位基准必须是这一层 */
+  position: relative;
+  /* 整页铺点阵：三条栏都做成悬浮卡片浮在这层之上，
+     栏与栏之间的缝里能透出点阵，浮起来的关系才成立。 */
+  background-color: #2e343c;
+  background-image:
+    radial-gradient(#1b2127 1.1px, transparent 1.2px),
+    linear-gradient(145deg, #343c44 0%, #2e353d 44%, #292f38 100%);
+  background-size: 5px 5px;
+}
+
+/* ------------------------------------------------------------------ 顶栏 */
+
+/* 顶栏、侧栏和底栏共用同一套机箱配色。 */
+.topbar, .sidebar, .bottombar {
+  background-color: #202730;
+  background-image: linear-gradient(118deg, rgba(81, 211, 237, 0.07), transparent 63%);
+  border: 1px solid #39414a;
+  border-top-color: #49545f;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.06), 0 2px 4px #0a0e15b8, 0 7px 19px #0e141a58;
+}
+
+.topbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  /* 左右两区必须始终同一行：窄屏元素多，一旦允许 wrap 就会被挤成两行，
+     顶栏从 30px 变成 57px，把下面的画面整体往下推。 */
+  flex-wrap: nowrap;
+  gap: 12px;
+  padding: 8px 14px;
+  /* 铭牌条：比机箱略亮一档的金属条，下沿一道深缝把顶栏和画面区分开。
+     bevel 让上边缘有倒角高光，看起来是镶上去的一块铭牌，不是网页 header。 */
+  /* 悬浮卡片：脱离页面边缘，四周留缝透出点阵。
+     投影用双层 —— 近处一层紧贴的实影 + 远处一层扩散虚影，
+     单层投影在深色底上几乎看不出「浮起来」，两层才有实体厚度。 */
+  margin: 8px 8px 0;
+  border-radius: 8px;
+  /* 顶栏是 flex 容器，宽度由 padding 决定，box-sizing 保证不额外撑宽 */
+  box-sizing: border-box;
+  /* 压在面板（抽屉 z-index:20）**之上**。
+
+     面板展开时的高度上限是 62vh（空隙紧张时走 overlay 分支，见 App 的
+     --panel-max-h 实测段）。宽屏手机上 62vh 可能超过「顶栏下沿到把手上沿」
+     这段距离 —— 实测 900x450 时面板 top=39 正好贴住顶栏 bottom=39，
+     一个像素的余量都没有，内容再多点、顶栏再高一点就会盖上去。
+
+     顶栏是机型选择/开关这些全局入口，被面板盖住就点不到了，
+     所以不管面板长多高都由顶栏盖住它。
+
+     position: relative 是 z-index 生效的前提（static 元素不接受 z-index）。 */
+  position: relative;
+  z-index: 40;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.brand-mark {
+  /* 顶栏 logo：用图片而不是字符，尺寸固定住避免撑高顶栏 */
+  width: 18px;
+  height: 18px;
+  display: block;
+  border-radius: 4px;
+  object-fit: cover;
+  flex: 0 0 auto;
+}
+
+/* 品牌名：照模板的机身丝印做法 —— 700 字重 + 宽字距 + 一道向下的阴影。
+   字距拉到 0.14em 是关键：真机铭牌上的字是印刷时手工排版，字与字之间
+   有明显间隙；字距一宽，立刻从「网页标题」变成「机器上的型号」。 */
+
+
+
+
+/* ---- 8 位点阵标题 ----
+   Press Start 2P 是像素点阵字体，每个字母都由整齐的方块像素组成，
+   正是 8 位学习机开机画面上那种感觉。
+
+   ⚠️ 字号必须是 8 的整数倍，这是这个字体的硬约束，不是审美偏好。
+
+   Press Start 2P 的字符框是 **8×8 像素网格**（字形坐标步进 125 单位，
+   unitsPerEm=1000，1000/125=8）。也就是说每个字形由 8×8 个"点阵块"拼成。
+   浏览器把 em 映射成 font-size，于是：
+
+       font-size ÷ 8 = 每个点阵块在屏幕上的实际像素
+
+   12px → 每块 1.5px，非整数，浏览器只能做亚像素缩放 + 抗锯齿，
+          8×8 的方块被糊成一片平坦的灰块 —— 看起来就是"扁"和"发虚"。
+   16px → 每块 2px，整数，方块边缘硬朗清晰。
+   24px → 每块 3px，更粗。
+
+   第一版我为了不顶出顶栏把字号压到 12px，**方向就错了**：8 位点阵字
+   缩小等于把点阵结构毁掉。正确做法是字号给到 16px，同时把顶栏加高
+   让位。宁可顶栏高一点，也不能糊。
+
+   另外三点：
+   1. 字重固定 400。这个字体只有 Regular 一个字重，写 700 会让浏览器
+      做合成加粗（synthetic bold），像素边缘糊成毛边。
+   2. 字距收掉。原来的 0.14em 是给系统字体模拟"机身丝印"手工排版的，
+      点阵字体自带等宽间距，再加就散了。
+   3. 关掉抗锯齿（-webkit-font-smoothing: none）—— 让像素边缘保持硬朗。
+      这个属性只在 macOS/WebKit 有效，Windows 的 DirectWrite 不受控，
+      所以不真正指望它，主要靠字号取整数倍来保证清晰。
+   4. 阴影只留 1px 实心偏移，去掉模糊 —— 像素画的投影也是硬的。
+
+   ---- 复古配色（2026-12-10 追加）----
+   光有像素字形还是「网页上用了像素字体」，不像老机器。老式显示器真正
+   让人记住的是**发光**：磷光屏通电后字是烧亮的，周围有一圈晕。
+
+   所以标题改成「琥珀色磷光」三层叠加：
+     ① 1px 实心暗橙偏移  → 字有厚度，压在屏幕上
+     ② 紧贴的 8px 大晕    → 模拟荧光粉的光溢出
+     ③ 颜色取琥珀 #ffb000 → 老式单色 CRT / 街机点阵屏的经典色
+
+   为什么选霓虹而不是纯白/琥珀（2026-12-10 先生选定 E 方案）：
+   纯白在暗底上只是「亮」，没有发光质感；霓虹的青+品红是互补撞色，
+   两色在暗底上互顶亮度，才真正有"通电的招牌"味。
+
+   注意 filter: blur / drop-shadow 一律不用 —— 会让像素块边缘发毛，
+   破坏点阵结构。晕光只用 text-shadow 的 0 0 Npx 硬做，
+   错位影用整数点阵块宽度（2px），像素边缘全程保持锐利。 */
+.brand-name {
+  font-family: 'Press Start 2P', ui-monospace, monospace;
+  /* 16px = 8 的 2 倍，每点阵块 2px。改这个值只能是 8/16/24/32… */
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 0;
+  /* 霓虹青蓝，霓虹管通电的颜色 */
+  color: var(--brand-neon);
+  /* 两层：品红错位影（往右下 2px）+ 青色晕光
+     错位 2px = 一个点阵块，正好对齐格子，不会糊。 */
+  text-shadow:
+    2px 2px 0 var(--brand-neon-shadow),
+    0 0 10px var(--brand-neon-glow);
+  -webkit-font-smoothing: none;
+  white-space: nowrap;
+  /* 点阵字体 ascent=1000/descent=0，行高给 1 即可，靠 flex 居中 */
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+}
+
+
+/* 版本号：铭牌上的蚀刻小字，不再做成胶囊标签。
+   胶囊边框是网页/App 的语汇；真机铭牌上版本号是直接印上去的。
+
+   配色跟标题呼应但**压暗**（2026-12-10）：标题是发光的霓虹青，版本号是
+   同一块铭牌上印的小字，用同一个色系的暗调，不发光、不抢眼。
+   统一色系比一个亮白一个小灰更整体。 */
+.brand-ver {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  color: rgba(0, 229, 255, 0.6);
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.tag-learn {
+  font-size: 11px;
+  color: var(--warning);
+  border: 1px solid var(--warning-deep);
+  background: var(--tag-learn-bg);
+  padding: 1px 7px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  /* 两区都可收缩：窄屏上元素多，不给收缩就会互相挤到重叠 */
+  min-width: 0;
+  flex-shrink: 1;
+  white-space: nowrap;
+}
+
+/* 状态：LED 指示灯 + 蚀刻标签。
+   原来是彩色胶囊徽标（圆角 10px + 实底），那是 App 通知角标的语汇。
+   真机上是面板开一个小孔、里面一颗 LED，旁边丝印「POWER」这种字。
+   做法：::before 画灯珠，文字改成等宽大写蚀刻字。
+   状态色只作用在灯珠上，不再整块填充 —— 一块彩色胶囊太抢眼，
+   而状态是需要「扫一眼看到」而不是「盯着看」的信息。 */
+.status {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 2px 14px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--etch);
+  background: none;
+  border: 0;
+  border-radius: 0;
+  white-space: nowrap;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.8);
+}
+
+/* 灯珠：8px 圆点，未点亮时是一颗暗色塑料球（带内阴影，有体积感） */
+.status::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #2a2320;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8);
+  transition: background 0.2s, box-shadow 0.2s;
+}
+
+/* 顶栏状态灯和「开机」按钮的颜色必须一一对应，用户才能把两处联系起来：
+     就绪 ready    → 琥珀（可以开机）
+     运行 running  → 绿（发光）
+     暂停 paused   → 暗绿（不发光，但仍是绿的说明机器没死）
+   颜色只给灯珠，文字始终是蚀刻灰。 */
+.status-running::before {
+  background: var(--sem-run);
+  box-shadow: 0 0 9px rgba(59, 240, 138, 0.7), inset 0 0 2px #fff;
+}
+
+.status-paused::before {
+  background: var(--success);
+  box-shadow: 0 0 4px rgba(35, 134, 54, 0.5), inset 0 0 2px rgba(255, 255, 255, 0.4);
+}
+
+.status-error::before {
+  background: var(--sem-danger);
+  box-shadow: 0 0 9px rgba(229, 72, 77, 0.7), inset 0 0 2px #fff;
+}
+
+.status-ready::before {
+  background: var(--sem-power);
+  box-shadow: 0 0 8px rgba(255, 176, 32, 0.7), inset 0 0 2px #fff;
+}
+
+/* 运行中但界面暂停：灯珠做呼吸闪烁，传达「还活着但没在跑」 */
+.status-paused::before {
+  animation: statusPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes statusPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* 尊重「减少动态效果」偏好：不闪，保持常亮 */
+@media (prefers-reduced-motion: reduce) {
+  .status-paused::before {
+    animation: none;
+  }
+}
+
+/* 顶栏帧率：七段数码管 + 蚀刻说明字。
+   数码管用模板的原尺寸（13×23 的 SVG），但把外框的上下留白压掉，
+   否则 5px padding 会把顶栏从 40px 顶到 52px，把画面往下推。 */
+.fps {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 顶栏里的数码管也用 .seg-sm（见下面 .seg.seg-sm 规则），
+   跟侧栏音量数码管同一号尺寸 —— 顶栏和侧栏的读数看起来是一套东西。 */
+
+/* ---- 数码管定宽 ----
+   七段管是「一个字符一个 svg」，字符数一变整个管子宽度就变。
+   音量 5 → 1 位、50 → 2 位、100 → 3 位；帧率 9.9 → 3 位、14.1 → 4 位。
+   宽度一变，旁边的推子（flex:1）就被挤得伸缩，读数跳一下滑块宽度也跟着跳。
+
+   解决办法是**显示时补前导零**，让字符数恒定：
+     音量 005 / 050 / 100（恒 3 位）
+     帧率 09.9 / 14.1 / 60.0（恒 4 位）
+   补零后宽度天然一致，不需要额外的定宽规则。
+   （真仪表就是这么显示的 —— 缺位补零，跳变时数字不会左右晃。） */
+
+.fps-lbl {
+  font: 600 9px/1 ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  letter-spacing: 0.12em;
+  color: var(--etch);
+}
+
+/* 顶栏用的紧凑版数码管：默认尺寸一行挤不下，收紧内边距和间隙。
+   App.tsx 的帧率读数和面板读数都用这一档。 */
+.seg.seg-sm {
+  padding: 2px 4px;
+  gap: 2px;
+}
+
+.seg.seg-sm svg {
+  width: 8px;
+  height: 14px;
+}
+
+.seg.seg-sm .unit {
+  font-size: 8px;
+}
+
+/* ------------------------------------------------------------------ 横幅 */
+
+/* ------------------------------------------------------------------ 提示条
+
+悬浮在最上层，不参与布局流 —— 用 absolute 而不是固定高度条，
+出现和消失都不会让下面的画面/面板位移。parent 需要 position: relative。
+
+定位基准是 .app（整页），不是顶栏 —— 所以 top 值必须**越过顶栏**，
+否则提示条会压在顶栏上、盖住标题和右边的按钮（2026-12-10 先生指出）。
+
+顶栏的垂直占用（.topbar 自身）：
+  margin-top 8px + padding 8px + 内容高度 28px + padding 8px ≈ 52px
+提示条 top 取 60px，在顶栏下沿（约 52px）再留 8px 呼吸，
+既不压顶栏，也不贴着画面区上沿。 */
+.toast {
+  position: absolute;
+  /* 顶栏高度变化时这里要跟着改（见下方窄屏断点） */
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  /* 宽度尽量宽，让短文案一行就放得下；两侧留 12px 不贴边 */
+  max-width: calc(100% - 24px);
+  padding: 8px 10px 8px 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 45%);
+  pointer-events: auto;
+}
+
+/* 最多两行：第一行尽量放完，真放不下才折到第二行，再多就省略号。
+   不用 word-break:break-word —— 那会把中英文混排的词从中间劈开，
+   反而更容易多出一行。 */
+.toast > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+
+/* 关闭按钮：只占一个字符宽，颜色跟随横景色，鼠标悬停才明显 */
+.toast-close {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+  opacity: 0.65;
+  transition: opacity 0.15s;
+}
+
+.toast-close:hover {
+  opacity: 1;
+}
+
+.toast-error {
+  background: var(--danger-a22);
+  border: 1px solid var(--danger);
+  color: var(--danger-text);
+}
+
+.toast-warn {
+  background: var(--warning-deep-a22);
+  border: 1px solid var(--warning-deep);
+  color: var(--warning);
+}
+
+.toast-ok {
+  background: var(--success-a33);
+  border: 1px solid var(--success);
+  color: var(--success-text);
+}
+
+/* 窄屏：把提示条铺满可用宽度，尽量让文案一行放完 */
+@media (max-width: 560px) {
+  .toast {
+    /* 窄屏顶栏 padding 从 8px 收到 6px（见 640px 断点），
+       顶栏整体矮约 4px，提示条的 top 跟着上提，保持同样的间距感。 */
+    top: 56px;
+    max-width: calc(100% - 16px);
+    padding: 7px 9px 7px 11px;
+    font-size: 12px;
+  }
+}
+
+/* ------------------------------------------------------------------ 主区 */
+
+.stage {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+
+.screen-area {
+  flex: 1 1 auto;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px;
+  /* 点阵底已经移到 .app（整页一层），这里不再重复画 ——
+     两层 5px 点阵叠一起会因相位差出摩尔纹。 */
+  background: transparent;
+  overflow: hidden;
+}
+
+/* ---- canvas：固定 4:3，居中，等比缩放 ----
+   canvas 的 width/height 属性是帧缓冲尺寸（256x240），那是绘图缓冲不是显示尺寸。
+   这里用 aspect-ratio 锁死 4:3 + max-* 限制：容器宽就左右留黑边、容器高就上下
+   留黑边，两种情况下画面都是严格 4:3 且居中，绝不拉伸变形。 */
+#screen-area canvas,
+.screen-area canvas {
+  display: block;
+  align-self: flex-start;
+  /* 显示尺寸由 EmulatorCanvas 按容器实际像素算出后写进 style.width/height
+     （见 useFitSize）。CSS 这里不设尺寸 —— 所有纯 CSS 写法都试过：
+       auto          → 停在 256px，太小
+       100%/100%     → 拉伸变形
+       aspect-ratio  → 和 100% 打架，比例失效
+     JS 拿到容器的 clientWidth/clientHeight 后取 min(w, h*4/3) 最可靠。 */
+  image-rendering: pixelated;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+  pointer-events: auto;
+
+  /* 显示器框：细边 + 外发光 + 内阴影，像嵌在一块弧面玻璃里 */
+  border-radius: 5px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.05),
+    0 0 36px rgba(0, 0, 0, 0.85),
+    inset 0 0 60px rgba(0, 0, 0, 0.5);
+}
+
+.screen-area canvas.gl {
+  z-index: 2;
+}
+
+.screen-area canvas.c2d {
+  z-index: 1;
+}
+
+/* 关机提示：未开机时在电视机屏幕上居中显示电源图标与两行字。
+   尺寸和位置由 JS 按 canvas 的实际矩形写入 style（见 EmulatorCanvas 的 screenBox）——
+   用 inset:0 撑满 .screen-area 不行，那个盒子比画面大，含左右/上下黑边。
+
+   背景必须透明：关机时屏幕本来就是黑的（渲染器喂黑帧），黑底由 WebGL 画。
+   这里再铺一层不透明黑会把整块 canvas 盖住 —— 包括 3D 电视机的外框，
+   表现就是「关机后连电视机都不见了」。之前外框本身就暗得看不见，
+   所以这层黑底一直没暴露出问题。 */
+.power-off-hint {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: transparent;
+  border-radius: 5px;
+  pointer-events: none;
+  z-index: 3;
+  user-select: none;
+}
+
+/* 鼠标捕获提示：覆盖层铺满【屏幕内腔】，提示框贴在右下角。
+   对齐上游 help/manual/input.md 的第 4 条 —— 右下角一个提示框，4 秒后消失。
+   覆盖层本身要 pointer-events: none，否则会挡住画布的鼠标事件。 */
+.capture-hint {
+  position: absolute;
+  pointer-events: none;
+  z-index: 4;
+  user-select: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+.capture-hint-box {
+  /* 上游用的是毛玻璃圆角提示框 */
+  background: var(--bg-surface-a78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--text-muted-a28);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  white-space: nowrap;
+  animation: capture-hint-in 160ms ease-out;
+}
+
+@keyframes capture-hint-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.power-off-icon {
+  width: 46px;
+  height: 46px;
+  color: var(--power-off-icon);
+  /* 图标本身画在 24 单位坐标系里，这里放大显示 */
+  flex: 0 0 auto;
+}
+
+.power-off-title {
+  font-size: 15px;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.power-off-sub {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--power-off-sub);
+}
+
+/* 小屏（手机竖屏）时整块等比缩小，避免文字挤满屏幕 */
+/* ---- 窄屏顶栏：保证所有元素挤在一行 ----
+   390px 宽时实测：brand 187px + right 189px + 间距 8px = 384px，
+   而可用宽度只有 390 - 2×10(padding) = 370px，差 14px 就挤到换行，
+   顶栏从 30px 变成 57px，把下面的模拟器画面整体往下推。
+   处理：缩小 padding/gap、去掉品牌字样只留图标和版本、
+   隐藏 fps 读数（画面里另有读数）和机型标记。
+   这些元素在手机上都不关键，保它们不如保画面高度。 */
+/* ---- 顶栏文字/图标切换 ----
+   窄屏放不下文字，改用图标表示，宽屏恢复文字。
+   默认（宽屏）显示文字、隐藏图标；窄屏反过来。 */
+.lbl-icon {
+  display: none;
+}
+
+/* 宽屏（带文字）时按钮里的图标：和文字同一行，垂直居中，
+   右边留 4px 跟文字拉开。尺寸固定 13×13，跟字号无关。 */
+.lbl-glyph {
+  vertical-align: -2px;
+  margin-right: 4px;
+  flex: 0 0 auto;
+}
+
+/* 顶栏矢量图标：尺寸写死 14×14（学习机标签 12×12），
+   不跟着字号走 —— emoji 的字形大小由系统字体决定，
+   🕹 实测只有 7.8px 宽、⌨ 却有 18.8px 宽，并排一大一小。
+   换成自绘 SVG 后两边完全一致。 */
+.topbar-glyph {
+  vertical-align: middle;
+  flex: 0 0 auto;
+}
+
+/* 状态圆点：颜色继承 .status，靠 background 显示，
+   不同状态下自动变色，不用再写一套主题色 */
+.status-dot {
+  display: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@media (max-width: 640px) {
+  .lbl-full {
+    display: none;
+  }
+
+  .lbl-icon {
+    display: inline;
+  }
+
+  /* SVG 图标在窄屏下要让按钮的 flex 居中生效 */
+  .lbl-icon.topbar-glyph {
+    display: block;
+  }
+
+  /* 圆点需要 block 才有尺寸 */
+  .status-dot {
+    display: block;
+  }
+
+  /* 只剩圆点时收窄内边距，做成圆形小灯。
+     两条 .status 的 padding 必须都是**对称值**（本块和文件末尾那条），
+     横向大于纵向会把容器撑成椭圆。
+     容器变成 16×16 后，灯珠的 left:0 会让它贴到 padding 外侧、偏离中心，
+     所以移回内容盒起点（= padding 值）。 */
+  .status {
+    padding: 4px;
+    border-radius: 50%;
+    min-width: 16px;
+    min-height: 16px;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* 灯珠移到内容盒起点，配合 4px padding 正好落在 16×16 容器的正中 */
+  .status::before {
+    left: 4px;
+  }
+}
+
+@media (max-width: 640px) {
+  .topbar {
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .brand {
+    gap: 5px;
+  }
+
+  .brand-ver {
+    font-size: 10px;
+    padding: 1px 4px;
+  }
+
+  .tag-learn {
+    font-size: 10px;
+    padding: 0 4px;
+  }
+
+  .topbar-right {
+    gap: 5px;
+  }
+
+  .status {
+    font-size: 10px;
+    /* 必须是对称值，且与上方那条 .status 保持一致（圆形小灯的灯珠按 4px 定位） */
+    padding: 4px;
+  }
+
+  /* fps 在手机上去掉：省 41px，且画面里已有需要时才看的读数 */
+  .fps {
+    display: none;
+  }
+
+  /* 机型标记（3D 电视模型）在手机上缩到最简 */
+  .mode-badge {
+    font-size: 9px;
+    padding: 1px 5px;
+  }
+
+  .topbar-about {
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+
+  /* 手柄 / 键盘按钮在手机上只剩图标：文字藏在 .lbl-full 里。
+     等宽 + flex 居中，两个按钮的键帽和图标都完全对齐。 */
+  .topbar-pad,
+  .topbar-kb {
+    box-sizing: border-box;
+    width: 32px;
+    padding: 0;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* 手机上状态只留灯珠，文字省掉（原来省的是填充色徽标，现在徽标已改成灯+字） */
+  .status .lbl-full {
+    display: none;
+  }
+
+  .status {
+    padding-left: 12px;
+  }
+}
+
+/* 更窄的屏幕（≤430px，基本覆盖所有竖屏手机）。
+   390px 实测：brand 段 168 + right 段 211 = 379px，加左右 padding 直接顶满 390，
+   再加手柄按钮后就换行成两行（顶栏高 63px），所以必须再省出空间。
+
+   省法（都不砍元素，只压尺寸）：
+     · 版本号字号降到 9px、内边距收紧     ≈ -10px
+     · 品牌名字号降到 11px               ≈ -8px
+     · 各处 gap 从 6 收到 3              ≈ -18px
+     · 按钮内边距收窄                    ≈ -12px
+   合计约 -48px，390px 下能回到单行。 */
+@media (max-width: 430px) {
+  .topbar {
+    gap: 3px;
+    padding: 6px 5px;
+  }
+
+  .topbar-right {
+    gap: 3px;
+  }
+
+  .brand {
+    gap: 3px;
+  }
+
+  .brand-name {
+    /* 手机上**不再缩小字号**（2026-12-10 先生反馈"移动端文字太小"）。
+
+       原因：logo 在移动端一直是 18px（断点里从没改过），而品牌名被我
+       一路砍到 8px，于是「标题/logo」的比例从 PC 的 0.78 掉到 0.39 ——
+       正好差一倍，所以看着明显偏小。
+
+       要还原 PC 端那个比例，标题的**字形高**要 ≈ 14px。点阵字体
+       字号必须是 8 的整数倍（8/16/24），8px 只剩 7px 高、太小，
+       所以直接给 16px —— 和 PC 端完全一致，比例也就完全一致。
+
+       空间核算（390px 屏宽，最窄的常见手机）：
+         logo 18 + gap 3 + 品牌名 16px×8字符×0.82em ≈ 105  → brand 段 ≈ 126px
+         右侧 手柄30 + 键盘30 + 关于40 + gap 6            ≈ 106px
+         左右 padding 10px
+         合计 ≈ 242px ≪ 390px，余量充足，不会换行。
+
+       移动端**不需要**再单独缩错位影：16px 下一个点阵块就是 2px，
+       和 PC 端规则（错位量 = 1 个点阵块）完全一致，继承默认值即可。 */
+    font-size: 16px;
+  }
+
+  /* 版本号在手机上省掉 —— 顶栏加手柄按钮后 390px 装不下，
+     省它最划算：v1.0.x 对用户没用，真要看「关于」弹窗里有。 */
+  .brand-ver {
+    display: none;
+  }
+
+  .tag-learn {
+    font-size: 9px;
+    padding: 0 3px;
+  }
+
+  .topbar-pad,
+  .topbar-kb {
+    width: 30px;
+  }
+
+  .topbar-about {
+    padding: 2px 5px;
+    font-size: 11px;
+  }
+}
+
+/* 320px 级别的极小屏（iPhone SE 一代、老安卓）。
+   元素总宽 278px，加上 gap 与左右 padding 已经顶满 320，
+   单行放不下「关于」，藏掉它 —— 这个宽度下用户基本不会去翻关于页面。
+   藏了才回到单行，否则顶栏变成两行 63px，吃掉画面高度。 */
+@media (max-width: 350px) {
+  .topbar-about {
+    display: none;
+  }
+
+  /* 320px 极小屏也不压字号 —— 标题保持 16px（和 PC 端比例一致），
+     logo 也不缩。实测此断点下顶栏总宽约 199px，320px 屏还有 121px 余量，
+     完全放得下，靠藏掉「关于」就够了。 */
+
+  .topbar {
+    gap: 2px;
+  }
+
+  .topbar-right {
+    gap: 2px;
+  }
+}
+
+@media (max-width: 520px) {
+  .power-off-icon {
+    width: 34px;
+    height: 34px;
+  }
+  .power-off-title {
+    font-size: 13px;
+  }
+  .power-off-sub {
+    font-size: 10px;
+  }
+  .power-off-hint {
+    gap: 7px;
+  }
+}
+
+/* 渲染路径读数，放在顶栏（底栏）里。
+   原先绝对定位贴在画面左下角，会被 3D 电视机挡住，故移出画面区。 */
+.mode-badge {
+  font-size: 10px;
+  color: var(--text-dim);
+  background: var(--bg-surface-acc);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 7px;
+  pointer-events: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+
+/* 右侧面板：宽度固定，不随内容变。加载 ROM 前后外设列表的项数不同，
+   若让它按内容撑开，切换 ROM 时整个画面区会被挤得忽宽忽窄。 */
+.sidebar {
+  flex: 0 0 280px;
+  width: 280px;
+  min-width: 280px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* 悬浮卡片：和顶栏/底栏同一套视觉。
+     右边距 8px 让卡片脱离视口右沿，点阵从缝里透出来。
+     高度用 margin 而不是改 flex，避免影响内部滚动区计算。 */
+  margin: 8px 8px 8px 0;
+  border-radius: 8px;
+
+}
+
+/* 桌面端是常驻侧栏，没有抽屉，容器和面板按钮都不出现。 */
+.drawer {
+  display: contents;
+}
+
+/* 面板按钮只服务于移动端抽屉；桌面端侧栏常驻，按钮没有意义。 */
+.bottombar-panel {
+  display: none;
+}
+
+/* 安卓版面板分类：桌面端按固定顺序纵向排列，窄屏只显示当前标签。 */
+.panel-category-tabs { display: none; }
+.sidebar-body { display: flex; flex-direction: column; gap: 8px; }
+.panel-category { display: flex; flex-direction: column; gap: 8px; }
+@media (min-width: 821px) {
+  .panel-category[data-category="machine"] { order: 1; }
+  .panel-category[data-category="control"] { order: 2; }
+  .panel-category[data-category="floppy"] { order: 3; }
+  .panel-category[data-category="modem"] { order: 4; }
+  .panel-category[data-category="tape"] { order: 5; }
+  .panel-category[data-category="printer"] { order: 6; }
+}
+
+.sidebar::-webkit-scrollbar {
+  width: 8px;
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+/* 面板：改成机柜上的独立钢板。
+   圆角从 8px 收到 2px —— 注塑件上的面板是方的，圆角大了就变成网页卡片。
+   bevel 让上边缘有一道高光、下边缘有一道暗沉，像真的镶在机箱里。 */
+.panel {
+  background: var(--bg-surface) linear-gradient(180deg, #282f39, #222a33);
+  border: 1px solid #353f46;
+  border-top-color: #46515a;
+  border-radius: 2px;
+  box-shadow: var(--bevel);
+  padding: 9px 11px 11px;
+}
+
+/* 面板标题：做成丝印蚀刻字。
+   后面的 ::after 是一条渐隐的分隔线 —— 左侧实、右侧淡出，
+   模仿丝网印刷的油墨走位，比一条纯色 border 有层次。 */
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 9px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--etch);
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  text-shadow: 0 1px #181e25;
+}
+
+.panel-title::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  min-width: 12px;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.65), rgba(0, 0, 0, 0.12));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.panel-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+
+.panel-row:last-child {
+  margin-bottom: 0;
+}
+
+.machine-controls {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.machine-controls .panel-title { grid-column: 1 / -1; }
+.machine-controls .panel-row { display: contents; }
+.machine-control-row,
+.machine-state-row { grid-template-columns: none; }
+.machine-controls .btn { min-width: 0; padding-inline: 4px; }
+
+.color-cycle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 8px;
+  font-size: 11px;
+}
+
+.color-cycle-swatch {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.45);
+}
+
+.color-cycle.color-color .color-cycle-swatch {
+  background: linear-gradient(90deg, #e04a4a, #4ad07a 50%, #4a8ce0);
+}
+.color-cycle.color-green .color-cycle-swatch {
+  background: linear-gradient(90deg, #1f6b33, #5be08a);
+}
+.color-cycle.color-gray .color-cycle-swatch {
+  background: linear-gradient(90deg, #6e7176, #cfd2d6);
+}
+
+.color-cycle.color-color { color: #e9eff5; }
+.color-cycle.color-green { color: #98e6a0; }
+.color-cycle.color-gray { color: #d0d4d8; }
+.render-options { flex-wrap: wrap; }
+.render-options .btn { flex: 0 0 auto; }
+.render-options .mini-btn { min-height: 0; }
+.render-shot { flex: 0 0 auto; }
+.inline-mute { flex: 0 0 auto; margin-left: 4px; }
+
+@media (pointer: coarse), (max-width: 768px) {
+  .machine-controls .btn { min-height: 44px; }
+}
+
+/* 当前 ROM 那一行：来源标签 + 文件名。
+   标签做成圆角小 pill，和文件名之间留出间隔 —— 之前写成「本地文件：xxx」
+   一整串同色文字，标签和名字糊在一起，扫一眼分不清哪部分是来源、哪部分是文件名。 */
+.rom-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+/* 来源标签。两种来源用不同色：本地用强调蓝，内置用中性灰。
+   flex: 0 0 auto 保证它不被长文件名挤压变形，缩的只有文件名。 */
+.rom-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+/* 本地来源标签也用绿色系 —— 文件名已经是绿色了，标签再换蓝色两个色会抢。
+   做法是同色但更实：深绿底 + 绿字，和右边纯绿字形成「标签 / 内容」的关系。 */
+.rom-badge.is-local {
+  color: var(--success-text);
+  background: rgba(46, 160, 67, 0.25);
+  border-color: var(--success-text);
+}
+
+/* 内置来源标签刻意做得弱：灰字 + 虚线边框，不抢视线。
+   本地才是用户自己导进来的、需要一眼认出来的，所以只有它用实色高亮。 */
+.rom-badge.is-builtin {
+  color: var(--text-dim);
+  background: transparent;
+  border-color: var(--border-strong);
+  border-style: dashed;
+}
+
+/* 文件名保持原来的绿色成功色，是这一行最醒目的部分。
+   用等宽字体：文件名里有下划线、扩展名，等宽更容易分辨。 */
+.rom-file {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--success-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.vol-val {
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 金手指码输入：与面板里其它文本输入同一套外观（深底 + 细边 + 等宽）。 */
+.cheat-input {
+  /* basis 0 而不是 auto：这一行要挤下「输入框 + 添加 + 清空 + 计数」，
+     给 auto 会把两个按钮压到 14px 宽（文字完全看不见）。
+     用 0 让输入框和按钮按 grow 比例分宽度，再给按钮兜住 min-width。 */
+  flex: 1 1 0;
+  min-width: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+  background: var(--panel-inset, #12171d);
+  border: 1px solid var(--border, #39414a);
+  border-radius: 3px;
+  padding: 4px 8px;
+}
+
+/* 金手指行的两个键帽：不许被输入框挤扁（r91 Web 版按钮成 14px 竖条）。 */
+.panel-row .btn-compact {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding-inline: 8px;
+}
+
+.cheat-input::placeholder {
+  color: var(--text-muted);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.cheat-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* ==========================================================================
+   复古控件：推子 / 拨杆 / 七段数码管
+   --------------------------------------------------------------------------
+   照搬 EMBER-FC 复古改造版模板的控件形态：
+     · 推子 = 凹槽 + 刻度 + 金属滑块，滑块位置由 --p(0~1) 驱动
+     · 拨杆 = 平滑滑动（0.22s 阻尼缓动），开态滑块转琥珀色，右侧带「开/关」状态字
+     · 数码管 = 纯 SVG 七段，亮段琥珀色带辉光，灭段深棕
+   数值取自模板，避免两套材质打架。
+   ========================================================================== */
+
+/* ---------- 拨杆 ---------- */
+.lever {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  padding: 5px 0;
+  user-select: none;
+}
+
+.lever .track {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 17px;
+  border-radius: 2px;
+  background: var(--bg-inset);
+  box-shadow: var(--debevel);
+}
+
+.lever .nub {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 17px;
+  height: 17px;
+  border-radius: 1px;
+  background: linear-gradient(180deg, #545b61, #2e343a);
+  box-shadow: inset 0 1px 0 #6b7278, 0 1px 2px rgba(0, 0, 0, 0.8);
+  /* 平滑滑过去，不再是两步跳变。
+     原来用 steps(2, end) 想在 0.13s 里模拟真机拨杆「咔一下到位」，
+     但这台机器的开关是带阻尼的滑动件，两步跳看着像卡了两下 ——
+     用户反馈「不丝滑」就是它。
+     缓动选 cubic-bezier(.32,.72,0,1)：起步快、尾巴带一点柔和的收束，
+     像拨杆被手指推到位后轻轻停住，不是生硬地「啪」停在终点。
+     background 跟着一起过渡（灰 → 琥珀），只改颜色不改尺寸，
+     不会触发重排。 */
+  transition:
+    transform 0.22s cubic-bezier(0.32, 0.72, 0, 1),
+    background 0.22s cubic-bezier(0.32, 0.72, 0, 1),
+    box-shadow 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+}
+
+.lever[aria-checked='true'] .nub {
+  transform: translateX(19px);
+  background: linear-gradient(180deg, #ffd27a, #d98f0a);
+  box-shadow: inset 0 1px 0 #ffe9b8, 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.lever .lbl {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.lever .st {
+  font: 600 9px/1 ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  letter-spacing: 0.1em;
+  color: var(--etch);
+  margin-left: auto;
+}
+
+.lever:focus-visible {
+  outline: 2px solid var(--sem-focus);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* ---------- 推子 ---------- */
+.fader {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 64px;
+  /* 高度比模板的 34px 收窄到 26px —— 侧栏本来就窄，
+     34px 的槽在「音量」这一行里显得头重脚轻。 */
+  height: 26px;
+  border-radius: 2px;
+  background: var(--bg-inset);
+  box-shadow: var(--debevel);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.fader .slot {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 50%;
+  height: 4px;
+  margin-top: -2px;
+  background: #08090b;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.fader .ticks {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 2px;
+  height: 5px;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.14) 0 1px,
+    transparent 1px 10%
+  );
+  opacity: 0.7;
+}
+
+.fader .thumb {
+  position: absolute;
+  top: 0;
+  width: 18px;
+  height: 26px;
+  margin-left: -9px;
+  left: calc(10px + (100% - 20px) * var(--p, 0.5));
+  background: linear-gradient(180deg, #4d545b, #2b3035);
+  border: 1px solid #14171a;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 #6b7278, 0 2px 4px rgba(0, 0, 0, 0.75);
+}
+
+/* 滑块中间那道刻线，是金属推子上用来对位的小横线 */
+.fader .thumb::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 12.5px;
+  height: 1px;
+  background: #a7aeb5;
+}
+
+.fader:focus-visible {
+  outline: 2px solid var(--sem-focus);
+  outline-offset: 2px;
+}
+
+/* ---------- 七段数码管 ---------- */
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 7px;
+  background: #120d06;
+  border: 1px solid #000;
+  border-radius: 2px;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.seg svg {
+  width: 13px;
+  height: 23px;
+  display: block;
+}
+
+.seg .on {
+  fill: var(--sem-power);
+  filter: drop-shadow(0 0 4px rgba(255, 176, 32, 0.55));
+}
+
+.seg .off {
+  fill: #2b1d08;
+}
+
+.seg .unit {
+  font: 600 9px/1 ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  letter-spacing: 0.12em;
+  color: #7a5320;
+  margin-left: 3px;
+}
+
+/* 侧栏音量数码管：比默认小一号，跟收窄后的推子（26px）配平。
+   推子从 34px 收到 26px，数码管如果还保持 23px 高，这一行就变成
+   「高数字 + 矮推子」，视觉上不平衡。 */
+.seg.seg-sm {
+  padding: 3px 5px;
+  gap: 2px;
+}
+
+.seg.seg-sm svg {
+  width: 10px;
+  height: 17px;
+}
+
+.seg.green .on {
+  fill: var(--sem-run);
+  filter: drop-shadow(0 0 4px rgba(59, 240, 138, 0.5));
+}
+
+/* --------------------------------------------------- 速度与截图的按钮 */
+
+/* 面板里的小按钮。项目里 Tailwind 类大面积失效，尺寸与配色全部显式写死。 */
+/* 小键帽：和 .btn 同一套材质，只是尺寸压一档。
+   高度加 1px 补上厚边，视觉高度与大按钮一致。 */
+.mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 25px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-family: inherit;
+  color: var(--key-ink);
+  background: var(--key-bg);
+  border: 1px solid var(--key-border);
+  border-bottom: 3px solid var(--key-edge);
+  border-radius: 2px;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition:
+    transform 60ms linear,
+    background 120ms,
+    color 120ms;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mini-btn:hover:not(:disabled) {
+  background: var(--key-bg-hover);
+  color: var(--text-bright);
+}
+
+.mini-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+  background: var(--key-bg-active);
+}
+
+/* 选中态：速度当前档位、静音开启时都用这个高亮 */
+.mini-btn.on {
+  color: var(--bg-base);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mini-btn.wide {
+  min-width: 108px;
+}
+
+/* ------------------------------------------------------------------ 按钮 */
+
+/* 按钮：机械键帽。
+   四件套，缺一个就不像实体键：
+     1. 竖向渐变（上亮下暗）—— 注塑件的柱面反光
+     2. 底边 3px 厚边 —— 键的行程，按下时收到 1px，视觉上「按进去了」
+     3. 顶边内高光 —— 边缘的倒角
+     4. 圆角 2px —— 老式键帽是方的，圆角大了像网页按钮
+   按下用 translateY(2px) + 减少底边，两个一起动才有真实的下压感；
+   只位移不收底边会像「浮起来」而不是「陷下去」。 */
+.btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 10px 6px;
+  font-size: 12px;
+  font-family: inherit;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--key-ink);
+  background: var(--key-bg);
+  border: 1px solid var(--key-border);
+  border-bottom: 3px solid var(--key-edge);
+  border-radius: 2px;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition:
+    transform 60ms linear,
+    background 120ms,
+    color 120ms;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--key-bg-hover);
+  color: var(--text-bright);
+}
+
+.btn:active:not(:disabled) {
+  /* 按下只做 1px 位移，且**不改底边宽度**：
+     之前 translateY(2px) + border-bottom 3px→1px，按钮自身矮了 2px，
+     整行容器跟着变矮，旁边的下拉框和下方内容一起跳 —— 用户看到的是
+     「点浏览时整个框都在动」。底边保持不变，高度就恒定。 */
+  transform: translateY(1px);
+  background: var(--key-bg-active);
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--sem-focus);
+  outline-offset: 2px;
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 按下时 .btn:active 会把 background 整个换成 --key-bg-active，
+   状态色（开机按钮的蓝/绿）就没了 —— 按下去的一瞬间按钮会"闪"回普通色。
+   这里给开机按钮补一条：按下时保留状态色，只是叠得更暗一点。 */
+.power-btn:active:not(:disabled) {
+  background: linear-gradient(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.22)), var(--key-bg-active);
+}
+
+.power-btn.is-off:active:not(:disabled) {
+  background: linear-gradient(rgba(31, 111, 235, 0.34), rgba(31, 111, 235, 0.34)),
+    var(--key-bg-active);
+}
+
+.power-btn.is-ready:active:not(:disabled) {
+  background: linear-gradient(rgba(31, 111, 235, 0.8), rgba(31, 111, 235, 0.8)),
+    var(--key-bg-active);
+}
+
+.power-btn.is-on:active:not(:disabled) {
+  background: linear-gradient(rgba(63, 220, 114, 0.6), rgba(63, 220, 114, 0.6)),
+    var(--key-bg-active);
+}
+
+.power-btn.is-paused:active:not(:disabled) {
+  background: linear-gradient(rgba(35, 134, 54, 0.75), rgba(35, 134, 54, 0.75)),
+    var(--key-bg-active);
+}
+
+.btn-primary {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: var(--white);
+}
+
+/* ===== 开机按钮：用自身颜色指示整台机器的状态 =====
+   三态而不是「永远蓝」，因为开机按钮是这个界面唯一常驻的运行控制键，
+   让它变色比去别处找状态指示灯直观。
+     灰蓝  没有 ROM，按不了（disabled 自带半透明，这里再压暗底色）
+     蓝    已加载、可以开机
+     绿    已开机、正在跑
+     暗绿  已开机但暂停（比运行态沉一档，一眼区分「开着」和「在跑」） */
+/* 没加载 ROM 时的「灰蓝」。
+   原来用 --bg-inset（#21262d）是纯中性灰，偏暖，看不出蓝调；
+   这里直接给带蓝的深色，和蓝色待机态、绿色运行态同属一个色系递进。 */
+.power-btn.is-off {
+  /* 状态色用**半透明叠加**，不要用实色盖住键帽。
+     实色背景会把 .btn 的 inset 顶部高光和底部暗部整个盖掉，
+     键帽的立体感一没了，轮廓就"涨"一圈，看着比旁边的键帽大一圈。
+     叠一层薄色，底下键帽的材质还在，尺寸感就平了。 */
+  background: linear-gradient(rgba(31, 111, 235, 0.3), rgba(31, 111, 235, 0.3)),
+    var(--key-bg);
+  color: var(--accent-soft);
+}
+
+/* .btn:disabled 会把整块压到 0.4 不透明度，灰蓝会淡到看不清颜色。
+   这个按钮的灰本身就是信号（「没 ROM，按不了」），所以要让它看得见。 */
+.power-btn:disabled {
+  opacity: 0.65;
+}
+
+.power-btn.is-ready {
+  /* 同理：半透明蓝叠在键帽上，高光暗部都留着 */
+  background: linear-gradient(rgba(31, 111, 235, 0.75), rgba(31, 111, 235, 0.75)),
+    var(--key-bg);
+  color: var(--white);
+}
+
+.power-btn.is-ready:hover:not(:disabled) {
+  background: linear-gradient(rgba(56, 139, 253, 0.8), rgba(56, 139, 253, 0.8)),
+    var(--key-bg-hover);
+  color: var(--white);
+}
+
+.power-btn.is-on {
+  background: linear-gradient(rgba(63, 220, 114, 0.55), rgba(63, 220, 114, 0.55)),
+    var(--key-bg);
+  color: var(--text-bright);
+}
+
+.power-btn.is-on:hover:not(:disabled) {
+  background: linear-gradient(rgba(63, 220, 114, 0.65), rgba(63, 220, 114, 0.65)),
+    var(--key-bg-hover);
+  color: var(--text-bright);
+}
+
+.power-btn.is-paused {
+  background: linear-gradient(rgba(35, 134, 54, 0.7), rgba(35, 134, 54, 0.7)),
+    var(--key-bg);
+  color: var(--white);
+}
+
+.power-btn.is-paused:hover:not(:disabled) {
+  background: linear-gradient(rgba(35, 134, 54, 0.78), rgba(35, 134, 54, 0.78)),
+    var(--key-bg-hover);
+  color: var(--white);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--white);
+}
+
+/* 紧凑按钮：渲染面板里两个并排的小按钮（3D/2D、帧率） */
+.btn-compact {
+  flex: 1 1 0;
+  padding: 5px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* ---- 机型下拉框 ---- */
+/* 换成下拉之后不再挤按钮：机型越多只会让列表变长，面板宽度不变。
+   分组（经典 FC / 学习机 / 其它）由 optgroup 提供，optgroup 本身没法改样式，
+   所以只统一下拉框本体和展开后的选项配色。 */
+.machine-select-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 浏览本地 ROM 的按钮，紧挨着机型下拉框。
+   padding 与 .machine-select 对齐（都是 9px 竖向），否则两者高度差 6px，看着歪。
+   不参与 flex 伸展：下拉框占满剩余宽度，按钮保持内容宽度。 */
+.machine-browse {
+  flex: 0 0 auto;
+  padding: 9px 12px;
+  white-space: nowrap;
+}
+
+/* 占位提示项（「请选择机型或卡带」）。
+   disabled 的 option 在多数浏览器里自带灰化，但 Firefox 会保持原色，
+   显式指定颜色才能跨浏览器一致 —— 它必须看起来像提示，不像选项。 */
+.machine-select option[disabled] {
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+/* 机型下拉：做成塞在凹槽里的一张卡片。
+   凹槽感来自 debevel（内阴影），卡片本身有 1px 接缝边。
+   圆角 2px —— 这个位置在真机上是一张插进卡槽的标签纸，不是网页控件。 */
+.machine-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 9px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  letter-spacing: 0.2px;
+  color: var(--text-bright);
+  background: var(--bg-inset);
+  border: 1px solid var(--seam-line);
+  border-radius: 2px;
+  box-shadow: var(--debevel);
+  cursor: pointer;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--etch) 50%),
+    linear-gradient(135deg, var(--etch) 50%, transparent 50%);
+  background-position: calc(100% - 15px) center, calc(100% - 10px) center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 28px;
+}
+
+.machine-select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--white);
+}
+
+.machine-select:focus-visible {
+  outline: 2px solid var(--sem-focus);
+  outline-offset: 1px;
+}
+
+/* 展开后的列表由系统绘制，只能给底色和字色，optgroup 标题会被系统压暗 */
+.machine-select option,
+.machine-select optgroup {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* 扩展槽面板：每个槽一行「槽 n」标签 + 下拉。 */
+.slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slot-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.slot-no {
+  flex: 0 0 auto;
+  min-width: 40px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
+/* 槽位下拉：与机型下拉同一套凹槽质感。 */
+.slot-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--text-bright);
+  background: var(--bg-inset);
+  border: 1px solid var(--seam-line);
+  border-radius: 2px;
+  box-shadow: var(--debevel);
+  cursor: pointer;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--etch) 50%),
+    linear-gradient(135deg, var(--etch) 50%, transparent 50%);
+  background-position: calc(100% - 15px) center, calc(100% - 10px) center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 28px;
+}
+
+.slot-select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--white);
+}
+
+.slot-select:focus-visible {
+  outline: 2px solid var(--sem-focus);
+  outline-offset: 1px;
+}
+
+.slot-select option {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* 加载转圈 */
+.spin {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--white-a44);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.hidden-input {
+  display: none;
+}
+
+/* 开关项 */
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.switch input {
+  accent-color: var(--accent-strong);
+  cursor: pointer;
+}
+
+/* 音量滑块 */
+input[type='range'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--accent-strong);
+  cursor: pointer;
+}
+
+/* ------------------------------------------------------------------ 外设面板 */
+
+/* 外设面板：分类标签已经说明这是哪一页，标题不再重复写「外设控制」。 */
+.periph-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.periph-title {
+  margin: 0;
+  padding-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.periph-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 外设分类里的每个模块独立成一张面板，和机型、控制、网络同一层级。 */
+.peripheral-hardware {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.peripheral-hardware > .periph-group {
+  background: var(--bg-surface) linear-gradient(180deg, #282f39, #222a33);
+  border: 1px solid #353f46;
+  border-top-color: #46515a;
+  border-radius: 2px;
+  box-shadow: var(--bevel);
+  padding: 9px 11px 11px;
+}
+
+.periph-group:has(> .periph-head) {
+  background: var(--bg-surface) linear-gradient(180deg, #282f39, #222a33);
+  border: 1px solid #353f46;
+  border-top-color: #46515a;
+  border-radius: 2px;
+  box-shadow: var(--bevel);
+  padding: 9px 11px 11px;
+}
+
+.periph-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.periph-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  font-size: 11px;
+  background: var(--bg-base);
+  border: 1px solid var(--bg-inset);
+  border-radius: 5px;
+}
+
+/* 外设标题与网络、机型、控制一致：同一套 panel-title 丝印标题。
+   .panel-title 自带 flex:1 的渐隐分隔线，所以标题占满宽度、
+   右侧状态文字（已输出 N 页、播放中…）贴在最右。 */
+.periph-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.periph-head .panel-title {
+  margin: 0;
+  min-width: 0;
+}
+
+.periph-meta {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.periph-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.periph-hint {
+  margin: 0;
+  font-size: 10px;
+  color: var(--border-strong);
+  line-height: 1.5;
+}
+
+.printer-switch-dialog {
+  width: min(420px, calc(100% - 32px));
+  padding: 16px;
+  color: #ecf1f6;
+  background: #232a32;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.printer-switch-dialog::backdrop { background: #0009; }
+
+.printer-page-nav,
+.printer-save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-block: 6px;
+}
+
+.periph-printview {
+  display: flex;
+  justify-content: center;
+}
+
+.periph-printview canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  image-rendering: pixelated;
+}
+
+/* 外设面板里的按钮稍小一号 */
+.periph-row .btn,
+.periph-actions .btn {
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+/* 打印机型号/纸张的两个下拉：和 .periph-row 同高、占满剩余宽度。
+   这里不能靠 Tailwind，本项目大量工具类不生效，布局属性必须写实。 */
+.periph-row-label {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+}
+
+.periph-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 4px;
+  font-size: 11px;
+  font-family: inherit;
+  color: var(--text-primary);
+  background: var(--bg-inset);
+  border: 1px solid var(--seam-line);
+  border-radius: 2px;
+  box-shadow: var(--debevel);
+  cursor: pointer;
+}
+
+.machine-select, .panel .periph-select {
+  background-color: #1d262c;
+  border-color: #4a5964;
+  color: #e7edf4;
+}
+
+.periph-select:disabled {
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+/* 撕纸位置提示：弱化的说明文字，不抢按钮的注意力 */
+.periph-note {
+  padding: 3px 7px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--bg-inset);
+  border-radius: 4px;
+}
+
+/* 面板里的次要动作按钮（退纸）。项目里只定义了 btn-primary，
+   其余 btn-* 类不存在，所以这里显式写一套中性蓝，与主色区分但不抢眼。 */
+.periph-actions .btn-blue {
+  color: var(--accent-soft);
+  background: rgba(31, 111, 235, 0.16);
+  border: 1px solid rgba(88, 166, 255, 0.4);
+}
+
+.periph-actions .btn-blue:hover:not(:disabled) {
+  background: rgba(31, 111, 235, 0.28);
+  border-color: var(--accent-strong);
+}
+
+/* ------------------------------------------------------------------ 底部 */
+
+.bottombar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 14px;
+  font-size: 11px;
+  color: var(--text-dim);
+  /* 悬浮卡片，和顶栏同一套：圆角 + 四周留缝 + 双层投影 */
+  margin: 0 8px 8px;
+  border-radius: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  /* 压在抽屉（z-index:20）**之上**：面板收起时向下滑，必然经过底栏这一行，
+     面板是半透明毛玻璃底，滑过去会把底栏文字糊掉。
+
+     靠位移让它「别滑到底栏」不可靠 —— 面板高度随机型外设项数变、
+     视口高度也变，算出来的距离总会有不够的时候（实测小屏上压了 16px）。
+     把底栏提到最上层，则无论面板怎么滑、滑多远都不影响底栏。
+
+     position: relative 是 z-index 生效的前提（static 元素不接受 z-index）。 */
+  position: relative;
+  z-index: 30;
+}
+
+.hint-mouse {
+  color: var(--accent-soft);
+  margin-left: auto;
+}
+
+/* 触屏手柄条 */
+/* 触屏手柄外层：手机上机身固定 318px 宽，320~360px 的老机型放不下，
+   用整体缩放兜底。缩放不改各键的相对位置，手指按下去仍然对得上。 */
+/* ---- 底部栏栈的总高度，供 .drawer 让位 ----
+   .drawer 是 position:fixed 的独立层，写在 .stage 上的变量它继承不到，
+   所以由 App 用 ResizeObserver 实测 .bottom-stack 的高度后写到根节点。
+
+   不再硬编码任何数字：以前把「手柄 131px / 键盘 86px / 底栏 24px」
+   分别写死再 calc 相加，只要多一条栏或者哪条栏高度变了就必然算错，
+   表现为把手插进键盘栏里、或者键盘栏压住手柄。
+   现在无论几条栏、各自多高，读到的都是实测总高度。 */
+
+
+/* PC 端手柄**左对齐**（跟着底栏左边，和顶栏控件同一列起点）；
+   手机端才居中 —— 窄屏机身几乎占满宽度，居中才顺眼；
+   宽屏上居中会让手柄飘在屏幕正中，和左对齐的其他控件不在一条线上。 */
+.pad-wrap {
+  display: flex;
+  justify-content: flex-start;
+  width: 318px;
+  max-width: 100%;
+  padding: 4px 0;
+  transform-origin: center center;
+}
+
+.pad-number {
+  position: absolute;
+  top: 15px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 24px;
+  padding: 1px 5px;
+  border: 1px solid #8d402e;
+  border-radius: 4px;
+  color: #fff2db;
+  background: #8d402e;
+  font: 700 13px/17px system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* 手机端居中：判据用指针类型而不是宽度 ——
+   宽屏但触屏的平板也该居中，窄窗口的笔记本仍该左对齐。 */
+@media (pointer: coarse) {
+  .pad-wrap {
+    justify-content: center;
+  }
+}
+
+@media (max-width: 360px) {
+  /* 机身 318 + 底栏左右内边距 20 = 338，超出视口就按比例缩 */
+  .pad-wrap {
+    justify-content: center;
+    transform: scale(0.92);
+  }
+}
+
+@media (max-width: 330px) {
+  .pad-wrap {
+    transform: scale(0.86);
+  }
+}
+
+/* ---- 虚拟键盘按钮条 ----
+   系统键盘从屏幕下方弹出时会盖住页面底部，所以这条按钮要**贴着键盘上沿**。
+   用 position:fixed + env(safe-area-inset-bottom) 处理 iPhone 刘海屏。
+   键盘弹出后可视区变矮，浏览器会把 fixed 元素重新定位到可视区底部，
+   于是按钮自动停在键盘正上方。 */
+/* ---- 底部栏栈 ----
+   触屏手柄、虚拟键盘栏、底栏都放在这一个文档流容器里。
+
+   为什么不用 position:fixed：fixed 元素脱离文档流、不占高度，上面的
+   画面区（main, flex:1）根本不知道它存在，于是按整屏高度排版，
+   结果就是「键盘一弹出来画面被顶出屏幕」。而且 fixed 的栏之间要互相
+   让位，只能靠 calc 手算，多一条栏就必然算错。
+
+   改成文档流之后：main 自动收缩到剩下的高度，几条栏自然上下堆叠，
+   既不会互相压住，也不需要任何手动让位计算。 */
+.bottom-stack {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- 功能键栏（Esc / Tab / Ctrl / Alt）----
+   虚拟键盘开关打开时才渲染。系统输入法不派发这几个键，
+   所以单独给一排实体按钮直接走 sendKey。
+
+   放在 .touch-bar 和 .bottombar 之间：手柄收起来时它仍在原位，
+   不跟着手柄的开合动画跑；又在底栏之上，拇指够得着。 */
+.func-keybar {
+  flex: 0 0 auto;
+  display: flex;
+  /* 9 个键排一行（功能键 4 + 方向键 4 + 键盘开关 1）：
+     gap 收到 4px、左右 padding 8px，390px 视口下每个约 38px 宽、36px 高，够点。
+     用户明确要求「8个键不挤，刚好合适，不要两行」，加键盘开关后仍保持单行。 */
+  gap: 5px;
+  padding: 7px 8px 6px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--seam-line);
+  box-shadow: var(--debevel);
+  /* 和 .touch-bar(25) / .bottombar(30) 同一套处理：
+     压在抽屉（z-index:20）之上。面板收起时向下滑，必然经过这一行，
+     面板是半透明毛玻璃，滑过去会把按钮糊成一片 —— 用户看到的就是
+     「面板从这排按钮中间穿过去」。
+     抬高这一栏的层级后，面板从它**后面**滑过，按钮始终清晰。
+     这是本项目已有的既定做法，跟着这两条栏保持一致即可。
+     position: relative 是 z-index 生效的前提（static 元素不接受 z-index）。 */
+  position: relative;
+  z-index: 28;
+}
+
+/* 功能键：机械键帽，和面板按钮同一套材质。
+   高度仍是 36px（低于这个数手机上点不准），但 padding 和底边厚边让
+   它看起来是「陷进机箱」的一排实体键，而不是浮在页面上的圆角方块。 */
+.func-key {
+  flex: 1 1 0;
+  /* 36px 高：低于这个数在手机上点不准，高于会明显压缩画面区 */
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--text-bright);
+  background: var(--key-bg);
+  border: 1px solid var(--key-border);
+  border-bottom: 3px solid var(--key-edge);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  transition:
+    transform 60ms linear,
+    border-bottom-width 60ms linear,
+    background 120ms;
+  /* 去掉移动端点击高亮和长按菜单，连按时不闪白块 */
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+/* 按下：位移 + 收底边。
+   原来的 scale(0.97) 在 36px 的键上只缩 1px，几乎看不出来；
+   translateY + 收边是实体键按下时的真实观感。 */
+.func-key:active {
+  transform: translateY(2px);
+  border-bottom-width: 1px;
+  background: var(--key-bg-active);
+}
+
+/* 方向键与回车：符号本身比字母小，放大一档才看得清 */
+.func-key-arrow {
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+/* 修饰键按住态（Ctrl/Alt）：用主题强调色填充，一眼看出当前是锁住状态，
+   再点一下就松开。不加过渡 —— 状态切换要即时，慢了会怀疑没点上。
+   末尾那个键盘开关（⌨）亮起时也复用这个类，表示系统键盘当前是弹着的。 */
+.func-key-held {
+  /* 按住态用琥珀色 —— 和机箱电源指示灯同色，比主题蓝更贴合实体机箱。
+     同时保留 3px 底边，不能因为变色就取消立体感。 */
+  background: linear-gradient(180deg, #d99418, #a86c08);
+  border-color: #7a4d05;
+  border-bottom-color: #5a3703;
+  color: #1a1200;
+  /* 虚线/透明是「未开」的形态，亮起时必须回到实线实心，
+     否则边框样式仍是 dashed，开着也像没开。 */
+  border-style: solid;
+}
+
+/* 键盘开关键（最后一个）：**比其余按键窄**，且不随状态变色。
+   为什么窄：它是开关不是按键，占同样的宽度会让人误以为按了会输入字符；
+   窄一档 + 描边式图标，一眼看出是「把键盘顶上来」的动作。
+   为什么不变色：系统键盘一弹出来就把它自己盖住了，变色用户根本看不见，
+   只是平白多一种视觉状态。开/关只体现在 title 与 aria 上。 */
+.func-key-ime {
+  /* 其余按键是 flex: 1 1 0 均分，这里给固定窄宽、不参与均分 */
+  flex: 0 0 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  /* 保持「不是按键」的视觉：凹进去而不是凸起来，用 debevel 不用键帽渐变。
+     这样它和旁边 8 个凸起的实体键并列时，一眼能分出「这是开关」。 */
+  background: transparent;
+  border-style: dashed;
+  border-bottom: 1px dashed var(--border-strong);
+  border-color: var(--border-strong);
+  box-shadow: none;
+  color: var(--text-dim);
+}
+
+/* ---- 顶栏虚拟键盘开关 ----
+   和「关于」按钮同一套外观；打开时高亮，一眼看出当前状态。 */
+.topbar-kb {
+  /* 和「手柄」按钮（.topbar-pad）完全同一套实体键帽样式：
+     键帽底 + 2px 底边 + 内高光，按下时位移收边。
+     原来是透明底 + 圆角描边，看着像普通文字链接，没有立体感。 */
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--etch);
+  background: var(--key-bg);
+  border: 1px solid var(--key-border);
+  border-bottom: 2px solid var(--key-edge);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 60ms linear, border-bottom-width 60ms linear, color 120ms;
+}
+
+.topbar-kb:active {
+  transform: translateY(1px);
+  border-bottom-width: 1px;
+}
+
+/* 顶栏触屏手柄开关：外观与键盘按钮一致，两个并排算一组功能钮 */
+.topbar-pad {
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  color: var(--etch);
+  background: var(--key-bg);
+  border: 1px solid var(--key-border);
+  border-bottom: 2px solid var(--key-edge);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 60ms linear, border-bottom-width 60ms linear, color 120ms;
+}
+
+.topbar-pad:active {
+  transform: translateY(1px);
+  border-bottom-width: 1px;
+}
+
+.topbar-pad:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.topbar-pad.on {
+  color: var(--accent);
+  border-color: var(--accent-strong);
+  background: var(--accent-hover-a12);
+}
+
+.topbar-kb:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+/* 键盘已展开：高亮成主题蓝，和「收起」语义对应 */
+.topbar-kb.on {
+  color: var(--accent);
+  border-color: var(--accent-strong);
+  background: var(--accent-hover-a12);
+}
+
+/* 虚拟键盘按钮只对触屏设备有意义 —— 它唤起的是系统软键盘。
+   桌面端有实体键盘，这个按钮是纯多余。
+   这里按 App 算出的 --kb-capable 隐藏：App 里用「触点数 or 宽度<820」
+   判断，比纯 CSS 的 pointer: fine 可靠（部分环境两个 pointer 值都不匹配）。 */
+html:not([data-kb-capable="1"]) .topbar-kb {
+  display: none;
+}
+
+/* ---- 顶栏「关于」按钮 ---- */
+.topbar-about {
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.topbar-about:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+/* ---- 关于弹窗 ---- */
+.about-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.about-box {
+  width: 100%;
+  max-width: 380px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.about-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* 关于弹窗里的产品标识：logo + 产品名 + 一句话说明 */
+.about-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.about-logo {
+  width: 34px;
+  height: 34px;
+  display: block;
+  border-radius: 8px;
+  flex: 0 0 auto;
+}
+
+.about-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.about-subtitle {
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.about-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-bright);
+  /* 标题和版本号排一行，版本号贴着标题往后站 */
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+/* 标题后面的版本号徽标：等宽字体，比标题小一号，用强调色区分 */
+.about-title-ver {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  letter-spacing: 0.02em;
+}
+
+.about-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.about-close:hover {
+  color: var(--text-bright);
+  background: var(--bg-inset);
+}
+
+.about-body {
+  padding: 14px;
+}
+
+.about-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.about-label {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.about-value {
+  font-size: 13px;
+  color: var(--text-bright);
+  word-break: break-all;
+}
+
+.about-link {
+  color: var(--accent);
+  text-decoration: none;
+  word-break: break-all;
+}
+
+.about-link:hover {
+  text-decoration: underline;
+}
+
+.about-link-inline {
+  font-size: 12px;
+}
+
+.about-note {
+  margin: 12px 0 0;
+  padding-top: 12px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+  border-top: 1px solid var(--bg-inset);
+}
+
+/* 窄屏：弹窗几乎占满宽度，按钮加大便于点按 */
+@media (max-width: 420px) {
+  .about-box {
+    max-width: none;
+  }
+
+  .about-close {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+.touch-bar {
+  flex: 0 0 auto;
+  /* 上边多留 2px：overflow:hidden 会裁掉按键外发光/投影的上沿 */
+  padding: 8px 10px 6px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border);
+  /* 手柄已用 .pad-wrap 的 scale 兜住窄屏，不需要横向滚动 ——
+     overflow-x:auto 反而会在缩放时冒出滚动条，把底栏顶高。 */
+  overflow: hidden;
+  /* 压在面板（抽屉 z-index:20）**之上**。
+     手柄打开时占着底栏上方一整条，而面板展开会往上长、可能盖到这块区域。
+     面板从手柄上面滑过去会显得手柄「被穿透」，看着割裂 ——
+     手柄是用户正在按的实体控件，任何时候都该在最上层。
+
+     position: relative 是 z-index 生效的前提（static 元素不接受 z-index）。
+     不用更高：底栏 30 还在上面，层级顺序保持 底栏 > 手柄 > 面板。 */
+  position: relative;
+  z-index: 25;
+
+  /* ---- 上滑动效 ----
+     收起态：高度收到 0、边框透明、内边距去掉，底部不留任何空白。
+     展开态（.open）：高度回到手柄实际高度。
+
+     高度用 max-height 而不是 height —— height 需要写死像素值，
+     手柄在窄屏会 .pad-wrap scale(0.92/0.86)，实际高度会变，写死就会裁掉或留白。
+     max-height 给一个足够大的上限，实际高度由内容撑开。
+
+     给两只手柄上下排列时留足高度，位移动画由 .touch-bar-inner 负责。 */
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-top-color: transparent;
+  /* 收起时高度收得**比内容滑走稍慢**（280ms vs 220ms）——
+     高度先收会把还在往下滑的手柄从上面裁掉一截，看着像被切了。 */
+  transition:
+    max-height 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-top-color 160ms ease;
+  /* 收起后不能再接收点击 —— 高度为 0 但子元素仍在，不加这条会有
+     「看不见却能点」的幽灵热区。 */
+  pointer-events: none;
+}
+
+.touch-bar.open {
+  max-height: 270px;
+  padding-top: 8px;
+  padding-bottom: 6px;
+  border-top-color: var(--border);
+  pointer-events: auto;
+}
+
+/* 手柄内容层：从下往上滑进来。
+   touch-bar 高度动画负责「让出空间」，这一层的 translateY 负责「滑」，
+   两件事分开做 —— 只改高度会像抽屉拉开，只改位移会盖住画面。 */
+.touch-bar-inner {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  transform: translateY(100%);
+  opacity: 0;
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease;
+}
+
+@media (pointer: coarse) {
+  .touch-bar-inner { justify-content: center; }
+}
+
+/* 触屏手柄：一次只显示一只（照安卓版），双口机型在左侧给切换器。
+   机身用 flex 撑开并居中，和安卓版一致。 */
+.pad-port-switch {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 4px;
+  align-self: center;
+}
+
+.pad-port-switch button {
+  width: 30px;
+  height: 30px;
+  color: var(--etch);
+  background: linear-gradient(180deg, #43494f, #31363b);
+  border: 1px solid #101315;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  font: 600 12px/1 inherit;
+}
+
+.pad-port-switch button.is-active {
+  color: #10161a;
+  background: linear-gradient(180deg, #cfd6dd, #9aa4ad);
+}
+
+.pad-host {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.touch-bar.open .touch-bar-inner {
+  transform: translateY(0);
+  opacity: 1;
+  /* 不加延迟 —— 容器实测帧率低时（如 15fps 的受限环境），延迟会变成
+     一帧完全静止，看着像「卡一下再出来」。位移与高度同时起最好。 */
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease;
+}
+
+/* 系统开了「减少动态效果」就跳过动画，直接显示 —— 前庭功能敏感用户
+   看到滑动会不适。无障碍标准要求尊重这个偏好。 */
+@media (prefers-reduced-motion: reduce) {
+ .touch-bar,
+  .touch-bar-inner {
+    transition: none;
+  }
+}
+
+/* ------------------------------------------------------------------ 移动端 */
+
+@media (max-width: 820px) {
+  /* 窄屏顶栏要塞下 7 项（品牌/版本/学习机/状态/fps/模式/面板按钮）。
+     390px 一行放不下，会互相挤到重叠 —— 收紧间距和字号，并允许换行兜底。 */
+  .topbar {
+    gap: 8px;
+    padding: 7px 10px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .brand {
+    gap: 6px;
+  }
+
+  .topbar-right {
+    gap: 7px;
+  }
+
+  /* 顶栏里的每项都不许被压扁、不许换行，宁可折到第二行 */
+  .topbar-right > *,
+  .brand > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .brand-ver {
+    font-size: 10px;
+  }
+
+  .tag-learn {
+    font-size: 10px;
+    padding: 1px 5px;
+  }
+
+  /* 这条在文件最末尾，是窄屏下真正生效的 .status 规则。
+     窄屏时文字已被 .lbl-full 隐藏、只剩 6×6 圆点，所以内边距必须对称，
+     否则横向 7px + 竖向 2px 撑出 22×16 的长方形，
+     配上前面那条 border-radius: 50% 就成了椭圆 —— 用户看到的正是这个。
+     给成对称的 5px，容器就是 16×16 的正圆。 */
+  .status {
+    font-size: 10px;
+    padding: 5px;
+    border-radius: 50%;
+  }
+
+  .fps,
+  .mode-badge {
+    font-size: 10px;
+  }
+
+  /* 侧栏离开文档流（fixed），stage 只剩画面区，独占全部可用高度 */
+  .stage {
+    flex-direction: column;
+  }
+
+  /* 画面靠上对齐，不在竖直方向居中。
+     手机上可用高度本来就紧，居中会让上方空一截、下方又贴着下栏，
+     靠上对齐后画面紧接顶栏，下面的控制板才有地方展开。 */
+  .screen-area {
+    flex: 1 1 auto;
+    padding: 8px;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  /* 面板是浮层，展开时直接盖在画面上，不挤压画面高度。
+     旧写法在这里给 .screen-area 加 padding-bottom: 40vh 把画面上推避让，
+     结果展开面板时画面明显缩小 —— 而面板本就是覆盖层，遮住是它该有的行为，
+     没必要为了不遮挡牺牲画面尺寸。 */
+
+  /* ---- 窄屏：右侧栏变**下栏**，从底部滑出 ----
+     手机上从右侧滑出会挡住画面主体，而且横向空间本来就紧。
+     从底部滑出符合手指从下往上拉的直觉，也让画面留够高度。
+
+     默认展开：一进来就能看到全部面板，不至于以为界面缺了加载按钮。 */
+  /* 抽屉容器：把手 + 面板合成一列，整体贴底。
+     把手在面板上沿并且永远留在屏幕上 —— 面板收起后仍有入口把它拉回来。 */
+  .drawer {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    /* 和底栏同宽：底栏是 margin 0 8px，抽屉也留 8px，
+       两者左右边缘对齐，呈同一套悬浮卡片。 */
+    left: 8px;
+    right: 8px;
+    /* 抬到底栏之上：收起时容器只剩把手那一行，若贴 0 会和底栏完全重合、互相压住。
+       还要再加上触屏手柄的高度 —— 手柄打开时它占着底栏上方一整条，
+       抽屉若只让开底栏，把手就会压在**手柄最后一行按键上**（实测手机上
+       把手 24px 高、正好糊住手柄底部）。--touchbar-h 由 App 在渲染手柄时设。 */
+    /* 让位值 = 底部栏栈的实测总高度（由 App 写入 --stack-h）。
+       栈里可能有底栏、触屏手柄、虚拟键盘栏的任意组合。 */
+    /* 底部让位 = 底部栏栈总高 + 8px 缝。
+       没有把手条了，面板直接贴在底栏上方悬浮。 */
+    bottom: calc(var(--stack-h, 0px) + 8px);
+    /* --touchbar-h 由 :root:has(.touch-bar) 一处统一设，见文件末尾。 */
+    z-index: 20;
+    pointer-events: none;
+    /* **不要在这里加 overflow: hidden**。
+       抽屉只设了 bottom、高度由内容撑开，而 .sidebar 是 position:absolute、
+       不参与抽屉的尺寸计算 —— 抽屉实际只有把手那 24px 高。
+       裁一次等于把展开的面板整块裁掉，表现就是「点把手面板不弹出来」。 */
+  }
+
+  /* 面板是绝对定位层，叠在把手之上，收起时整体滑到容器下方之外。
+     动画只用 transform —— 只有 transform / opacity 能在合成层上跑，
+     不触发重排重绘；之前用 max-height，每帧都要重算布局，手机上必掉帧。 */
+  .sidebar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    /* 贴容器底即可：容器本身已经让开了底栏栈 + 8px 缝，
+       所以面板底边天然落在底栏上方 8px 处，不需要再给把手让位。 */
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    /* 桌面端的固定宽度在这里必须撤掉，否则手机上抽屉会被撑到 280px 而不是满宽 */
+    min-width: 0;
+    /* 高度上限：展开和收起**都必须生效**，否则收起瞬间高度会跳变。
+       展开时由 App 实测写入 --panel-max-h：
+         · 画面下方空隙宽裕 → 只长到空隙里，不盖住电视机
+         · 空隙紧张 → 变量被移除，退回 62vh，向上覆盖画面
+       收起时必须沿用同一个值 —— 以前只写在 .sidebar.open 上，
+       收起时退回 62vh，面板高度一下子从「空隙高度」涨回「内容高度」，
+       多出来的那截从把手下面冒出来一闪而过（实测 160px → 347px）。
+       默认值写在 var() 第二参数上，作为变量未定义时的兜底。 */
+    max-height: var(--panel-max-h, 62vh);
+    pointer-events: none;
+    padding: 0;
+    /* 独立悬浮卡片：四角圆角 + 全边框。
+       以前上沿圆角/边框归把手，是「把手+面板拼成一块」的思路；
+       现在两者是分离的两张卡，各自都要完整。 */
+    border: 1px solid var(--seam-line);
+    border-radius: 8px;
+    overflow: hidden;
+    /* 毛玻璃：半透明底 + 模糊身后画面。面板盖住屏幕时还能透出下面的颜色，
+       比整块不透明更轻，也更像真机的控制面板。 */
+    background: var(--bg-surface-a72);
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    /* 收起：只滑自身高度 + 8px 缝，正好藏到底栏后面。
+       以前是 100% + 100vh（滑出整个视口）—— 那套位移是为「独立把手条」设计的：
+       面板得从把手下面滑出来，视觉上就是从屏幕最底部往上窜、穿过底栏。
+       现在入口挪到底栏按钮，面板只在自己那块空间里上下，
+       滑 own height 就够，不会经过底栏。 */
+    /* 位移 = 自身高度 + 容器底到面板底那段缝（8px）+ 自身 1px 边框，
+       少了这 1px 面板会从底栏上沿露出圆角边缘。 */
+    /* 收起：必须滑到**整个视口之外**。
+       面板只在自身那块空间里滑动时，位移算成「自身高度 + 缝隙」只能把顶边
+       藏到底栏后面，面板大部分仍然留在屏幕里、从底栏下方露出来
+       （实测收起后 836~1233 这段还在可视区内）。
+       加上 100vh 保证整块滑出：无论面板多高、视口多高，都一定跑干净。 */
+    transform: translateY(calc(100% + 17px + 100vh));
+    will-change: transform;
+    /* 曲线：cubic-bezier(0.32, 0.72, 0, 1) 起步快、收尾长缓，
+       比 ease-out 更贴手；收起 0.32s 利落，展开 0.42s 稍慢更稳重。
+
+       只过渡 transform，**不做淡入淡出**：面板靠滑进滑出已经足够干脆，
+       再叠一层透明度只会让收起过程显得拖沓（原来 opacity 先走 0.24s，
+       比 0.32s 的位移先结束，两者不同步，看着像「先淡一半再滑走」）。 */
+    transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+    z-index: 20;
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.7);
+  }
+
+  .panel-category-tabs {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 4px;
+    overflow-x: auto;
+    padding: 4px;
+    background: var(--bg-surface-a72);
+    border: 1px solid var(--border-a80);
+    border-radius: 8px;
+    scrollbar-width: none;
+  }
+  .panel-category-tabs::-webkit-scrollbar { display: none; }
+  .panel-category-tabs button {
+    flex: 0 0 auto;
+    min-height: 34px;
+    padding: 4px 11px;
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    font: 600 11px/1.2 inherit;
+    white-space: nowrap;
+  }
+  .panel-category-tabs button.is-active {
+    color: var(--text);
+    background: linear-gradient(180deg, #4d555d, #343b42);
+    border-color: #11161a;
+    box-shadow: inset 0 1px rgba(255,255,255,.12), 0 2px 0 #11161a;
+  }
+  /* 标签栏和内容区分成两层。标签栏固定在面板顶部，只有当前分类内容滚动。 */
+  .sidebar-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+  .panel-category { display: none; min-height: 0; }
+  .panel-category.is-active {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+  }
+
+  .sidebar.open {
+    transform: translateY(0);
+    pointer-events: auto;
+    transition-duration: 0.42s;
+  }
+
+  /* 内容区：收起时禁止交互。
+     以前这里还配了 opacity 过渡，用来避免内容从把手下面漏出来 ——
+     现在面板高度在收起时保持不变（--panel-max-h 在基础样式上生效），
+     transform 一滑就整体移出视口，不会漏，也就不需要淡出了。 */
+  .sidebar:not(.open) .sidebar-body {
+    pointer-events: none;
+  }
+
+  .sidebar-body {
+    padding: 10px;
+    overflow-y: auto;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  /* 下栏把手：固定在容器底部的独立一行，永远可见、可点。
+     它不在面板里，完全不受面板动画影响 —— 位置从头到尾不动，
+     所以不存在「把手瞬移」的问题，也不需要任何同步代码。
+     用真实按钮而不是伪元素 —— 伪元素收不到点击，手指按上去会被当成画面触摸。 */
+
+
+  /* 面板内的卡片跟着走半透明：毛玻璃底上再压一层不透明色块，
+     会把下面的画面全挡死，毛玻璃就白做了。 */
+  .sidebar .panel {
+    background: var(--bg-surface-a55);
+    border-color: var(--border-a80);
+  }
+
+
+
+
+  .bottombar {
+    font-size: 10px;
+    padding: 6px 10px;
+    /* 按钮推到最右 */
+    justify-content: space-between;
+  }
+
+  /* 底栏右侧的面板开关：和顶栏「键盘」按钮同一套实体键帽观感 */
+  .bottombar-panel {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: 0 0 auto;
+    margin-left: auto;
+    padding: 1px 7px;
+    font: 600 10px/1.4 inherit;
+    color: var(--etch);
+    background: linear-gradient(180deg, #43494f, #31363b);
+    border: 1px solid var(--key-border, #101315);
+    border-bottom: 2px solid var(--key-edge, #101315);
+    border-radius: 2px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  /* 按下态：**只改 visual，不改布局**。
+     原来是 transform: translateY(1px) + border-bottom-width: 1px。
+     translateY 本身不影响布局，但 border-bottom-width 从 2px 变 1px
+     会让按钮高度少 1px；按钮在底栏这个 flex 行里是 flex 项，
+     高度一变整行就重排 —— 表现就是「点一下面板按钮，底栏轻微移动」。
+     现在改成用 box-shadow 模拟按下：底部那圈 2px 的边框还在（高度不变），
+     只是把内高光换成内阴影、再整体下压 1px 的阴影。视觉上照样是陷进去，
+     但盒模型一动没动。 */
+  .bottombar-panel:active {
+    transform: translateY(1px);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55);
+  }
+
+  /* 展开态：键帽被「按下」，指示当前面板是打开的 */
+  .bottombar-panel.on {
+    background: linear-gradient(180deg, #2f3438, #262a2e);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55);
+    color: var(--sem-run, #3bf08a);
+  }
+
+  .bottombar-panel-icon {
+    font-size: 9px;
+    line-height: 1;
+  }
+
+  .hint-mouse {
+    display: none;
+  }
+}
+
+/* 横屏手机：顶栏更紧凑，画面给足高度 */
+@media (max-width: 820px) and (orientation: landscape) {
+  .topbar {
+    padding: 5px 10px;
+  }
+
+  .bottombar {
+    display: none;
+  }
+
+  .screen-area {
+    padding: 4px;
+  }
+}
+/* ==========================================================================
+   3.5 英寸软驱面板（拟物）
+   --------------------------------------------------------------------------
+   比例与坐标按实拍照片换算（面板 758×135px），网页上按 4.4:1 显示。
+      · 槽口 左 7.7%、宽 85.9%、top 21.5%、高 18.5%
+      · 中段 横向中间 1/3，上沿 5.9% 高出两侧，下沿延伸到 61%
+      · 写保护开关 左 4%（开关在左，离灯远）
+      · LED 左 23.6%、宽 4.5%
+      · 右下两个按钮
+   面板上不显示盘名（盘名在面板外的标题后面）。
+   ========================================================================== */
+
+.fd-builtin {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+  font-size: 12px;
+}
+.fd-builtin select { width: 100%; min-width: 0; }
+.fd-builtin div[role='status'] { grid-column: 1 / -1; }
+
+.fd {
+  position: relative;
+  aspect-ratio: 4.4 / 1;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0;
+  margin-bottom: 6px;
+  border-radius: 6px 6px 4px 4px;
+  /* 米色塑料外壳，与调制解调器、打印机、磁带机同一套配色：
+     顶面受光亮、下沿压深，边线用卡其色描，底部压一层深影。 */
+  background: linear-gradient(180deg, #dbd0b2 0%, #c4b99c 42%, #b1a78e 100%);
+  border: 1px solid #877f6a;
+  border-bottom-color: #6f6754;
+  box-shadow:
+    inset 0 1px #f3e7c5,
+    inset 0 -1px rgba(0, 0, 0, 0.18),
+    0 3px 5px #0009;
+  color: #3b3327;
+  font-family: var(--font-ui, -apple-system, 'PingFang SC', sans-serif);
+  overflow: hidden;
+}
+
+.fd::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    116deg,
+    rgba(255, 255, 255, 0.07) 0%,
+    rgba(255, 255, 255, 0.02) 26%,
+    rgba(255, 255, 255, 0) 52%
+  );
+}
+
+/* ---- 槽口 ---- */
+.fd-slot {
+  position: absolute;
+  left: 7.7%;
+  width: 85.9%;
+  top: 21.5%;
+  height: 18.5%;
+  padding: 0;
+  margin: 0;
+  border: none;
+  cursor: pointer;
+  /* 深灰面板上的槽口：接近纯黑，靠上缘阴影和下缘亮线勾出开口 */
+  background: linear-gradient(180deg, #08090a 0%, #101214 42%, #17191c 100%);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.95),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 0 rgba(255, 255, 255, 0.18);
+  overflow: visible;
+  z-index: 1;
+}
+
+.fd-slot:focus-visible {
+  outline: 2px solid var(--sem-focus);
+  outline-offset: 1px;
+}
+
+/* 防尘滑门 */
+.fd-shutter {
+  position: absolute;
+  left: 3%;
+  width: 94%;
+  top: 30%;
+  height: 58%;
+  border-radius: 0.5px;
+  background: linear-gradient(180deg, #e2e6ea 0%, #b6bcc1 22%, #8d9297 62%, #5f6468 100%);
+  box-shadow:
+    0 -1px 2px rgba(0, 0, 0, 0.9),
+    0 1px 2px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+.fd.is-loaded .fd-shutter {
+  /* 插盘后滑门整个收走：必须 opacity 0，否则会在盘壳上方留一条
+     半透明的金属条（用户看到的那条「透明条」就是它） */
+  transform: translateY(-110%);
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* 盘腔 */
+.fd-cavity {
+  position: absolute;
+  left: 3%;
+  width: 94%;
+  top: 8%;
+  bottom: 12%;
+  border-radius: 0.5px;
+  background: #040405;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+/* 盘壳（两侧段） */
+/* 盘壳（插盘后露出）：直接铺满整条槽口宽度，一条贯通，
+   不分成两侧 + 中段三段 —— 分成三段必然在接缝处露馅。 */
+.fd-disc {
+  position: absolute;
+  left: 7.7%;
+  width: 85.9%;
+  /* 盘片插到底：下缘顶住槽口下沿（40.3%），
+     上方留一条细黑缝（约 2%，250px 面板上约 1px）——
+     真机上盘片是贴着槽口下壁的，缝在顶上。 */
+  top: 23.3%;
+  height: 17.0%;
+  z-index: 4;
+  /* 金属盘壳：纵向渐变。顶部一小条最亮（受光脊），
+     然后平滑过渡到下方的暗部 —— 不做成一条死白线。 */
+  background: linear-gradient(
+    180deg,
+    #c3c9ce 0%,
+    #b8bec3 6%,
+    #a8aeb4 18%,
+    #969ca2 34%,
+    #878d93 50%,
+    #787e84 66%,
+    #686e73 82%,
+    #585e63 100%
+  );
+  /* 立体感：
+     inset 顶部亮线（受光边）
+     inset 底部暗（盘片下沿压住槽口）
+     外侧投影（盘片压在槽里，边缘有影子） */
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 0 2px 3px rgba(255, 255, 255, 0.12),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.55),
+    inset 2px 0 3px rgba(0, 0, 0, 0.25),
+    inset -2px 0 3px rgba(0, 0, 0, 0.25),
+    0 2px 5px rgba(0, 0, 0, 0.75);
+}
+
+.fd-disc[data-source="builtin"] {
+  background: linear-gradient(180deg, #9fc8ec 0%, #699acb 18%, #436b9b 53%, #25466b 100%);
+}
+
+.fd-disc[data-source="file"] {
+  background: linear-gradient(180deg, #ecca8c 0%, #d5a458 18%, #a87535 53%, #69451f 100%);
+}
+
+/* 盘片左端：露出一小截面（真机盘片插进去能看到边缘厚度） */
+.fd-disc::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.35), rgba(0, 0, 0, 0.3));
+}
+
+/* 盘片底部阴影带：加深下沿，让盘片看着是压在槽底 */
+.fd-disc::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 38%;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.28) 100%);
+  pointer-events: none;
+}
+
+/* ---- 中段：上下高出两侧的一块，下沿延伸到接近底边 ---- */
+.fd-slot-mid {
+  position: absolute;
+  left: calc(7.7% + 85.9% * 0.3333);
+  width: calc(85.9% * 0.3334);
+  /* 槽口外壳保持延伸到面板底部，这是真机外观的一部分。
+     它会盖住下方区域，所以三个按键改到外壳右侧的空白处。 */
+  top: 5.9%;
+  height: 88%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* 上段弧面：槽口上沿之上、高出两侧的那一块。
+   做成向内凹的圆弧内壁 —— 左右暗、中间偏亮（正对光的那条脊）。 */
+.fd-slot-mid::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  /* 到槽口上沿（面板 22.5%）为止：(22.5-7.4)/84.9 = 17.8% */
+  height: 17.8%;
+  /* 纵向光照：这是米色外壳上抬起的弧面，不是黑色的槽口本身。
+     顶部受光最亮（与外壳顶同色），往下逐渐转为背光，最底一道是它与槽口相接处的暗缝。 */
+  background:
+    linear-gradient(
+      180deg,
+      #e2d7ba 0%,
+      #dbd0b2 8%,
+      #d2c7a8 16%,
+      #c8bd9f 26%,
+      #bfb496 40%,
+      #b7ac8f 56%,
+      #aea385 74%,
+      #9c9276 90%,
+      #3a3428 100%
+    ),
+    /* 横向：左右边缘压暗，做出圆柱侧壁的转折（窄条上略强） */
+    linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0.62) 0%,
+      rgba(0, 0, 0, 0.2) 10%,
+      rgba(0, 0, 0, 0) 34%,
+      rgba(0, 0, 0, 0) 66%,
+      rgba(0, 0, 0, 0.2) 90%,
+      rgba(0, 0, 0, 0.62) 100%
+    );
+}
+
+/* 下段弧面：槽口下沿往下延伸的凹槽内壁，同样做成圆柱形。
+   上下方向：靠近槽口处最暗（凹进去最深），越往下越亮（逐渐回到面板面）。 */
+.fd-slot-mid::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  /* 从槽口**下沿**（面板 40.3%）才开始 —— 之前会盖住槽口下半部分，缝被挡掉一截。
+     相对容器：(40.3-7.4)/84.9 = 38.8% */
+  top: 38.8%;
+  bottom: 0;
+  /* 纵向光照：下段是弧面从槽口往面板底边走，
+     贴槽口处压暗（承接槽口的暗），往下逐渐回到外壳面色。 */
+  background:
+    linear-gradient(
+      180deg,
+      #3a3428 0%,
+      #6d6553 14%,
+      #8d8471 34%,
+      #a89d84 58%,
+      #bcb197 82%,
+      #cdc2a4 100%
+    ),
+    /* 横向侧壁：同样只做轻微压暗 */
+    linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0.45) 0%,
+      rgba(0, 0, 0, 0.06) 14%,
+      rgba(0, 0, 0, 0) 50%,
+      rgba(0, 0, 0, 0.06) 86%,
+      rgba(0, 0, 0, 0.45) 100%
+    );
+}
+
+/* 弧面左右侧壁：一条略暗的竖边，强化圆柱转折（米色面上不能太重） */
+.fd-slot-mid::before,
+.fd-slot-mid::after {
+  box-shadow:
+    inset 1px 0 1px rgba(0, 0, 0, 0.28),
+    inset -1px 0 1px rgba(0, 0, 0, 0.28);
+}
+
+
+/* 插盘后中段露出的盘壳 */
+/* ---- 写保护滑块 ----
+   一个简单的左右滑块：拨到左 = 可写（绿色），拨到右 = 写保护（琥珀色）。
+   状态靠颜色和滑块位置表达，不加刻印文字。 */
+.fd-wp {
+  position: absolute;
+  left: 5%;
+  top: 63%;
+  width: 10%;
+  height: 19%;
+  display: block;
+  cursor: pointer;
+  user-select: none;
+}
+
+.fd-wp input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+/* 轨道：底色随状态变。左侧（未保护）为中灰，不是绿色 */
+.fd-wp-knob {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: #2c2f33;
+  border: 1px solid #141a17;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.7);
+  transition: background 0.12s linear, border-color 0.12s linear;
+}
+
+/* 滑块本体：小圆柱 */
+.fd-wp-knob::after {
+  content: '';
+  position: absolute;
+  top: 8%;
+  left: 4%;
+  width: 46%;
+  height: 84%;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #9aa3ac, #69727b);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition: transform 0.1s ease, background 0.12s linear;
+}
+
+/* 写保护开启：轨道转暗红棕，滑块移到右边并变成琥珀色 */
+.fd-wp input:checked + .fd-wp-knob {
+  background: #3a2e22;
+  border-color: #1a1510;
+}
+
+.fd-wp input:checked + .fd-wp-knob::after {
+  transform: translateX(100%);
+  background: linear-gradient(180deg, #f0c078, #c08a3e);
+}
+
+.fd-wp input:disabled + .fd-wp-knob {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.fd-wp input:focus-visible + .fd-wp-knob {
+  outline: 2px solid var(--sem-focus);
+  outline-offset: 1px;
+}
+
+/* ---- LED ---- */
+/* 指示灯：米色面板上的凹槽，灭时是暗橄榄绿，亮时是日光绿。 */
+.fd-led {
+  position: absolute;
+  left: 23.6%;
+  width: 4.5%;
+  top: 75.6%;
+  height: 7.4%;
+  border-radius: 0.5px;
+  border: 1px solid #4c5443;
+  background: linear-gradient(180deg, #41483b, #333a2e);
+  box-shadow:
+    inset 0 1px 2px #121410,
+    0 1px #e8dfc4;
+  transition: background 0.06s linear, box-shadow 0.06s linear;
+}
+
+.fd-led.is-on {
+  background: #4dff8a;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.6),
+    0 0 4px rgba(77, 255, 138, 0.9),
+    0 0 8px rgba(77, 255, 138, 0.5),
+    0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+/* ---- 右下角两个按钮（米色键帽，与外壳同色系、略深一档）---- */
+.fd-insert,
+.fd-blank {
+  position: absolute;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 按键排到槽口外壳右侧的空位，避开延伸到面板底部的中段。
+     尺寸同时缩小一档，三个键在同一排内留出间隔。 */
+  top: 61.5%;
+  height: 22%;
+  width: 10.5%;
+  padding: 0 2px;
+  border-radius: 1px;
+  border: 1px solid #6f6754;
+  border-bottom-color: #5c5545;
+  box-shadow:
+    inset 0 1px #f3e7c5,
+    0 1px 1px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+  font: 700 clamp(8px, 2.2vw, 9px)/1.35 ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  letter-spacing: 0;
+  transition: transform 0.05s linear;
+}
+
+.fd-insert {
+  right: 12.5%;
+  color: #4a4030;
+  background: linear-gradient(180deg, #d3c8aa 0%, #c2b79a 52%, #b3a98e 100%);
+}
+
+.fd-blank {
+  right: 1.5%;
+  color: #5b5142;
+  background: linear-gradient(180deg, #cbc0a2 0%, #bcb195 100%);
+}
+
+.fd-insert:hover {
+  background: linear-gradient(180deg, #ded3b5 0%, #cdc2a3 52%, #beb498 100%);
+}
+
+.fd-blank:hover:not(:disabled) {
+  background: linear-gradient(180deg, #d6cbad 0%, #c7bc9e 100%);
+}
+
+.fd-insert:active {
+  transform: translateY(0.5px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.fd-blank:active:not(:disabled) {
+  transform: translateY(0.5px);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.fd-blank:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fd-insert:focus-visible,
+.fd-blank:focus-visible {
+  outline: 2px solid var(--sem-focus);
+  outline-offset: 1px;
+}
+
+/* ---- 保存键：盘被改过才出现 ---- */
+.fd-save {
+  position: absolute;
+  /* 与「弹出」「新盘」同一排，位于两者左侧，避开槽口外壳中段。
+     面板宽 256px 时中段右缘在 166px，「存」从 177px 起，留 11px 间隙。 */
+  right: 24%;
+  top: 61.5%;
+  z-index: 5;
+  height: 22%;
+  padding: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 1px;
+  border: 1px solid #6f6754;
+  background: linear-gradient(180deg, #cfc4a6 0%, #b3a98e 100%);
+  box-shadow: inset 0 1px #f3e7c5, 0 1px rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+  font: 700 clamp(8px, 2.2vw, 9px)/1.35 ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  color: #5c4a2a;
+}
+
+.fd-save:active {
+  transform: translateY(0.5px);
+}
+
+
+/* 外设标题后面的盘名（软驱里插着什么） */
+.periph-label-file {
+  margin-left: 6px;
+  font: 600 10px/1 ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  color: #6f9fc8;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* 裕兴软件下载：整盘写入必须单独确认。 */
+.software-disk {
+  width: min(410px, calc(100% - 28px));
+  margin: auto;
+  max-height: 90dvh;
+  overflow: auto;
+  padding: 18px;
+  color: var(--text-primary);
+  background: linear-gradient(155deg, #303c47, #202730);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  box-shadow: var(--bevel), 0 12px 45px #0009;
+  font: 14px/1.6 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.software-disk::backdrop { background: #070a10ad; }
+.software-disk-header { color: #8adbd9; letter-spacing: .1em; font-size: 12px; }
+.software-disk h2 { font-size: 20px; margin: 7px 0; }
+.software-disk p { margin: 6px 0; white-space: pre-wrap; }
+.software-disk details { font-size: 12px; color: var(--text-muted); }
+.software-disk summary { cursor: pointer; }
+.software-disk-drive { margin: 15px 0; padding: 12px; background: #151d26; border-radius: 5px; }
+.software-disk progress { display: block; width: 100%; margin: 8px 0; accent-color: #77d1ba; }
+.software-disk [role=alert] { color: #ffb998; }
+.software-disk-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+.software-disk-actions button { min-height: 36px; padding: 5px 12px; }
