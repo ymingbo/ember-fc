@@ -21,6 +21,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.text.ClickableText
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,14 +43,17 @@ import androidx.compose.ui.window.DialogProperties
  *
  * 与 Web 版一致的信息（**勿改，改了要和 Web 版同步**）：
  *   · 上游项目 https://github.com/sungbindev/Ember
- *   · 本项目   https://github.com/ymingbo/ember-web
+ *   · 本项目   https://github.com/ymingbo/ember-fc
  *   · 作者 ymb / ymingbo@qq.com / QQ 79771524
  *
  * 安卓端额外标明这是**原生版本**，避免用户和网页版混淆。
  */
 
 /** 本项目开源地址。 */
-private const val PROJECT_URL = "https://github.com/ymingbo/ember-web"
+private const val PROJECT_URL = "https://github.com/ymingbo/ember-fc"
+
+/** 上游项目地址。移植声明必须指向这个仓库，不要改。 */
+private const val UPSTREAM_URL = "https://github.com/sungbindev/Ember"
 
 /**
  * 显示关于窗口。
@@ -53,9 +63,15 @@ private const val PROJECT_URL = "https://github.com/ymingbo/ember-web"
  */
 @Composable
 fun AboutDialog(version: String, onClose: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     Dialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            // 铺满全屏（含系统栏区域）：否则横屏时 Dialog Window 受平台
+            // 默认尺寸/系统栏影响，fillMaxSize 的点击层盖不满，外圈会露出来。
+            decorFitsSystemWindows = false,
+        ),
     ) {
         // 🔴 2026-12-19 先生反馈「关于弹窗全透明，要半透明模糊」。
         //
@@ -63,18 +79,22 @@ fun AboutDialog(version: String, onClose: () -> Unit) {
         // 弹窗尺寸小、又直接压在模拟器画面上，透明那一段就把画面透出来了，
         // 看着像没背景。
         //
-        // 现在按先生要的效果做：
-        //   · 整层铺一层 68% 黑的遮罩，把底下画面压暗
-        //   · 弹窗背后做高斯模糊（RenderEffect，Android 12+ 生效），透过去是糊的
-        //   · 面板本身用 92% 不透明的 Panel 色 —— 半透明但字看得清
-        //
-        // 模糊只作用于弹窗自身图层，不影响底下的模拟器渲染。
+        // 历史沿革（最终形态见下面 Box 的注释）：
+        //   v1 → 整层 62% 黑遮罩 + 窗口内 RenderEffect 模糊
+        //   v2 → 模糊搬到 MainActivity 主界面层（Dialog 是独立 Window，
+        //        窗口内怎么加模糊都碰不到背后的主界面）：showAbout 时主界面
+        //        Modifier.blur(2.dp) + PixelCopy 截图 blur(12dp) 动态刷新
+        //   v3 → 删掉那层 62% 黑遮罩（横屏时它没铺满全屏，露一圈很难看）
+        // 现在：模糊全部由主界面那一层负责，Dialog 里只剩「关于面板」本身。
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                // 遮罩：约 45% 黑。太浓会像「整屏变暗」，太淡弹窗又不突出；
-                // 45% 刚好压暗背景、又能看出底下模拟器画面。
-                .background(Color(0x73000000))
+                // 🔴 2026-12-22 先生：「横屏时关于框和背景之间还有一层半透明框，
+                // 而且这个框没覆盖全屏，很难看 —— 移除该框，直接在模糊的背景上
+                // 叠加关于弹窗就行」。
+                // 之前这里铺的是 62% 黑遮罩（对齐 Web 版 .about-mask）。现在删掉：
+                // 底下的主界面已经有动态模糊（PixelCopy 截图 + blur 12dp），
+                // 不需要再压这一层暗膜。只保留点击层，点外部关闭。
                 .clickable(onClick = onClose),
             contentAlignment = Alignment.Center,
         ) {
@@ -144,7 +164,7 @@ fun AboutDialog(version: String, onClose: () -> Unit) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable { onClose() }
+                        .clickable { UiSfx.click(context); onClose() }
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text("×", color = MachineSkin.TextMuted, fontSize = 20.sp)
@@ -154,17 +174,20 @@ fun AboutDialog(version: String, onClose: () -> Unit) {
             /* ---------------- 信息行 ---------------- */
             AboutRow("作者", "ymb")
             AboutRow("邮箱", "ymingbo@qq.com")
-            AboutRow("QQ", "79771524")
             AboutRow("开源地址", PROJECT_URL.replace("https://", ""))
 
-            Text(
-                text = "本模拟器移植自 sungbindev/Ember 开源项目。",
-                color = MachineSkin.TextMuted,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
-                modifier = Modifier.padding(top = 10.dp),
+            // 最后一行说明：移植声明 + 许可证信息（与 Web 版 AboutDialog.tsx 同一口径）。
+            // 行内链接用 ClickableText + pushStringAnnotation（Compose 1.6 可用；
+            // LinkAnnotation 要 1.7+）。
+            AboutNote(
+                buildAnnotatedString {
+                    append("本模拟器移植自 ")
+                    withLink(UPSTREAM_URL, "sungbindev/Ember")
+                    append(" 开源项目，基于 GPL-3.0 授权发布。完整许可与第三方版权声明见 ")
+                    withLink(PROJECT_URL, "项目仓库")
+                    append("。")
+                },
             )
-
         }
         }   // Box
     }
@@ -194,4 +217,47 @@ private fun AboutRow(label: String, value: String) {
             maxLines = 2,
         )
     }
+}
+
+
+/** 在 [AnnotatedString] 里插一段带链接样式的文字（Compose 1.6 用 ClickableText 方案）。 */
+private fun AnnotatedString.Builder.withLink(url: String, label: String) {
+    pushStringAnnotation(tag = LINK_TAG, annotation = url)
+    withStyle(
+        SpanStyle(
+            color = Color(0xFF7FB3E8),
+            textDecoration = TextDecoration.Underline,
+        ),
+    ) {
+        append(label)
+    }
+    pop()
+}
+
+/** ClickableText 用的注解标签。 */
+private const val LINK_TAG = "about-link"
+
+/**
+ * 最后一段说明文字（移植声明 + 许可证信息）。
+ *
+ * 与 Web 版 `AboutDialog.tsx` 的 `.about-note` 同一口径、同一格式：
+ * 纯说明文字 + 行内可点链接。
+ */
+@Composable
+private fun AboutNote(text: AnnotatedString) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    ClickableText(
+        text = text,
+        style = androidx.compose.ui.text.TextStyle(
+            color = MachineSkin.TextMuted,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+        ),
+        modifier = Modifier.padding(top = 10.dp),
+        onClick = { offset ->
+            text.getStringAnnotations(LINK_TAG, offset, offset).firstOrNull()?.let { anno ->
+                runCatching { uriHandler.openUri(anno.item) }
+            }
+        },
+    )
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
@@ -54,6 +55,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.KeyEventType
@@ -70,6 +72,7 @@ import android.content.res.Configuration
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -92,10 +95,37 @@ import androidx.compose.ui.draw.drawWithCache
 /**
  * App 版本号（关于弹窗显示用）。
  *
- * 🔴 必须与 `app/build.gradle` 的 `versionName` 保持一致 —— 这里没引 BuildConfig
- * （项目没开 buildFeatures.buildConfig），所以手工同步。改版本号时两处一起改。
+ * 🔴 2026-12-22 修「关于弹窗里版本号还是 1.5.0」。
+ *
+ * 原来这里是手抄的常量 `const val APP_VERSION = "1.5.0"`，发布时只改了
+ * `app/build.gradle` 的 versionName，忘了改这里 → 弹窗显示的版本号长期落后。
+ *
+ * 现在改成读 BuildConfig.APP_VERSION（由 app/build.gradle 的 buildConfigField
+ * 注入），版本号**只有 gradle 一处真源**，不会再漏改。
  */
-const val APP_VERSION = "1.5.0"
+/**
+ * 关于弹窗显示的版本串。
+ *
+ * 🔴 2026-12-22 先生：「以后测试版都要把版本号打在关于里面，正式版同样，
+ * 打正式版版本号」「就采用之前发的打包文件名的规范，测试版本号跟在正式版本号后面」。
+ *
+ * 打包文件名规范（package-apk.py 头注释）：
+ *   正式包  EmberFC-android-v{versionName}.apk
+ *   测试包  EmberFC-android-v{versionName}-test-v{versionCode}.apk
+ * 所以关于框里：
+ *   正式版 → 1.5.1
+ *   测试版 → 1.5.1-test-v131
+ *
+ * 判断依据是 BuildConfig.BUILD_TYPE（debug 构建 = 测试版）。
+ * versionCode 也从 BuildConfig 走 → 在 app/build.gradle 加 buildConfigField，
+ * 保持「gradle 一处真源」。
+ */
+val APP_VERSION: String =
+    if (BuildConfig.BUILD_TYPE == "debug") {
+        "${BuildConfig.APP_VERSION}-test-v${BuildConfig.VERSION_CODE}"
+    } else {
+        BuildConfig.APP_VERSION
+    }
 
 /**
  * 3D 电视机网格（含底部控制面板）的宽高比。
@@ -127,6 +157,17 @@ class MainActivity : ComponentActivity() {
      */
     @Volatile
     private var keyboardInputFocused = false
+
+    /**
+     * 系统输入法此刻**真实**是否可见（2026-12-22 修「IME 键要点两次」）。
+     *
+     * 右端那颗键此前只盲翻 imeOn 布尔量。用户按返回键收起键盘后 imeOn 仍是 true，
+     * 第一下被当作「收起」（无效），第二下才真呼出 → 要点两次。
+     *
+     * 用 core 的 ViewCompat 监听 decorView 的 insets 分发读 ime 可见性 ——
+     * 本窗口是 adjustNothing，Compose 的 WindowInsets.isImeVisible 读不到。
+     */
+    val imeVisible = androidx.compose.runtime.mutableStateOf(false)
 
     /** 由界面里的隐藏输入框回调，同步焦点状态。 */
     fun setKeyboardInputFocused(focused: Boolean) {
@@ -173,7 +214,30 @@ class MainActivity : ComponentActivity() {
             //     再由 BasicTextField 的 onValueChange 逐字符转发给核心。
             //   · 键盘关闭：活动窗口里没有输入框在处理输入，这里直接映射发送——
             //     支持蓝牙键盘 / 车机按键，也不受输入法影响。
-            if (keyboardInputFocused) return super.dispatchKeyEvent(event)
+            if (keyboardInputFocused) {
+                // 🔴 2026-12-22 修「软键盘的回退删除键始终无效」。
+                //
+                // 原因：键盘打开时按键全部放行给输入法，输入法提交的是**文本变化**，
+                // 不是 KeyEvent。删除键属于「输入层」而不是「按键层」——输入法把字符
+                // 从输入框里删掉，核心那边一个按键都收不到，所以退格永远无效。
+                //
+                // 这里把删除键单独拦下来转给核心（core 认 "Backspace"，
+                // 键位表里 Backspace 在 (1,6)、Delete 在 (5,5)），其余按键仍照旧放行给输入法。
+                if (event.action == android.view.KeyEvent.ACTION_DOWN &&
+                    (event.keyCode == android.view.KeyEvent.KEYCODE_DEL ||
+                     event.keyCode == android.view.KeyEvent.KEYCODE_FORWARD_DEL)
+                ) {
+                    val delCode = if (event.keyCode == android.view.KeyEvent.KEYCODE_FORWARD_DEL) {
+                        "Delete"
+                    } else {
+                        "Backspace"
+                    }
+                    emu.sendKey(delCode, true)
+                    emu.simHandler.postDelayed({ emu.sendKey(delCode, false) }, 120)
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
 
             val code = codeOf(event.keyCode)
             if (code != null) {
@@ -239,6 +303,9 @@ class MainActivity : ComponentActivity() {
         // 外设机械音效（软驱/打印机/磁带/马达）：素材与 Web 版同一份 mechanical.wav。
         // 挂在控制器上，这样面板关着时软驱转动、打印机打印照样有声音。
         controller.sfx = PeripheralSound.get(this)
+        // 界面音效（按钮/开关/档位）：启动时先建好并预加载音效。
+        // SoundPool.load 是异步的，等到第一次点击才建会来不及（第一次点击没声）。
+        UiSfx.get(this)
         // 🔴 2026-12-18 先生要求：**启动默认不开机，选机型后才自动开机**。
         // 原来这里直接 loadMachine 把裕兴 V9.2 连同系统盘一起上电，
         // 于是开机就进学习机桌面，想玩卡带还得先换机型 —— 而且启动瞬间
@@ -271,11 +338,21 @@ class MainActivity : ComponentActivity() {
         // 为什么不用 ADJUST_PAN：它会把整个窗口往上平移来给出键盘位置，
         // 顶栏同样会跑出屏幕，只是方向不同 —— 先生要的是「不动」。
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        // imeVisible 的真实值来源：直接监听 decorView 的 WindowInsets。
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+            runCatching {
+                imeVisible.value = insets.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())
+            }
+            insets
+        }
+        // 主动请求一次分发，保证 listener 立刻被调用、拿到初始状态。
+        runCatching { androidx.core.view.ViewCompat.requestApplyInsets(window.decorView) }
         setContent {
             MaterialTheme {
                 EmulatorScreen(
                     controller = controller,
                     onInputFocusChanged = { focused -> setKeyboardInputFocused(focused) },
+                    imeVisible = imeVisible.value,
                 )
             }
         }
@@ -312,6 +389,7 @@ private fun codeOf(keyCode: Int): String? = when (keyCode) {
     in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> "Digit${keyCode - KeyEvent.KEYCODE_0}"
     KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter"
     KeyEvent.KEYCODE_DEL -> "Backspace"
+    KeyEvent.KEYCODE_FORWARD_DEL -> "Delete"
     KeyEvent.KEYCODE_SPACE -> "Space"
     KeyEvent.KEYCODE_DPAD_UP -> "ArrowUp"
     KeyEvent.KEYCODE_DPAD_DOWN -> "ArrowDown"
@@ -333,11 +411,34 @@ private fun codeOf(keyCode: Int): String? = when (keyCode) {
     else -> null
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+)
+/**
+ * 请求把系统输入法呼出来。
+ *
+ * Compose 的 keyboard?.show() 依赖焦点就位；个别情况下会被系统忽略，
+ * 所以同时用 InputMethodManager.showSoftInput 兜一道（两条路径都无害）。
+ */
+private fun showIme(
+    keyboard: androidx.compose.ui.platform.SoftwareKeyboardController?,
+    context: android.content.Context,
+    view: android.view.View,
+) {
+    keyboard?.show()
+    runCatching {
+        val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                as android.view.inputmethod.InputMethodManager
+        imm.showSoftInput(view, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+    }
+}
+
 @Composable
 private fun EmulatorScreen(
     controller: EmulatorController,
     onInputFocusChanged: (Boolean) -> Unit = {},
+    imeVisible: Boolean = false,
 ) {
     var error by remember { mutableStateOf("") }
     var keyboardOn by remember { mutableStateOf(false) }
@@ -346,8 +447,19 @@ private fun EmulatorScreen(
        imeOn 管「系统键盘弹没弹出来」。合并成一个就会出现
        「点右端键把整排功能键也关了」的错误行为。 */
     var imeOn by remember { mutableStateOf(false) }
+    /* 点「呼出键盘」时自增，强制重启 LaunchedEffect：
+       imeOn 已经是 true 时再赋 true 不算状态变化，效果不会重跑（键盘已被
+       系统收起过就会卡在这个状态）。 */
+    var imeTick by remember { mutableIntStateOf(0) }
     // 关于弹窗开关（先生 2026-12-18：顶栏右边要显示关于）。
     var showAbout by remember { mutableStateOf(false) }
+    /* 关于弹窗打开时，模拟器画面「冻结并模糊」用的截图。
+       (为什么不是 Modifier.blur)：画面是 EmulatorSurfaceView —— SurfaceView 的
+       Surface 由独立合成层输出，Compose 的 Modifier.blur 画不到它上面
+       （2026-12-22 先生反馈「只有画面之外的地方模糊了，画面本身没模糊」就是这个原因）。
+       做法：showAbout 变真时用 PixelCopy 拍下当前一帧 → 把这张位图贴在画面位置上
+       加 blur → 视觉上就是「画面被冻住并糊了」。 */
+    var aboutShot by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     /* 触屏双手柄开关。照 Web 版 `showTouchControls`：默认关，
        由顶栏「手柄」按钮切换。收起时必须把按键全松掉，否则隐藏那一刻
        正被按住的方向会一直生效。 */
@@ -364,6 +476,8 @@ private fun EmulatorScreen(
     }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    // LaunchedEffect 里不能调 @Composable，先在这里取好 Compose 根 View。
+    val composeView = LocalView.current
 
     /**
      * 浏览本地 ROM：系统文件选择器选 .nes/.rom/.bin，读成字节交给核心。
@@ -551,13 +665,19 @@ private fun EmulatorScreen(
      *   · 功能键栏里点任意功能键 → 收起 IME（Web 版 App.tsx:1510 setImeOpen(false)），
      *     因为那些键正是「系统键盘挡着按不到」才做的，用完就该让它让位。
      */
-    LaunchedEffect(keyboardOn, imeOn) {
+    LaunchedEffect(keyboardOn, imeOn, imeTick) {
         if (keyboardOn && imeOn) {
-            // 加一点延迟再请求焦点：输入法弹出瞬间抢焦点常失败，
-            // 且 SurfaceView 刚布局完时焦点也可能被系统重置。
+            /* 请求焦点要等一会儿：输入法刚弹出的瞬间抢焦点常失败，
+               SurfaceView 刚布局完时焦点也可能被系统重置。 */
             delay(80L)
             runCatching { focusRequester.requestFocus() }
-            keyboard?.show()
+            delay(60L)
+            /* ⚠️ 不要换成 withFrameNanos 等帧：窗口画面静止时没有新帧要绘制，
+               这个挂起永远不返回，后面的 show 就不会执行（v147 踩过）。
+               也不要依赖 WindowInsets.isImeVisible：本窗口 adjustNothing 读不到（v148 踩过）。 */
+            showIme(keyboard, romContext, composeView)
+            delay(200L)
+            if (keyboardOn && imeOn) showIme(keyboard, romContext, composeView)
         } else {
             /* 只收 IME，不动布局。
                🔴 注意这里**不能**清 onInputFocusChanged(false) ——
@@ -571,6 +691,42 @@ private fun EmulatorScreen(
 
         // 存档/读档、画面色彩与外设面板的状态（顶栏、画面区与面板共用）。
         var surfaceView by remember { mutableStateOf<EmulatorSurfaceView?>(null) }
+        /* 关于弹窗打开时抓一帧画面做模糊背景（依赖 surfaceView 已声明，所以放这里）。
+         *
+         * 🔴 必须在 IO 线程调 captureSurfaceBitmap —— 它内部 latch.await(500ms) 阻塞
+         * 等 PixelCopy 回调，而回调 post 到**主线程** Handler。
+         * LaunchedEffect 默认跑在主线程：若在那里阻塞，主线程被占住 → 回调排不进来
+         * → 必然超时 → aboutShot 永远为 null。上一版「模糊反而退步」就是这样来的
+         * （截图一直拿不到，又删掉了原来的 Modifier.blur）。 */
+        LaunchedEffect(showAbout) {
+            if (!showAbout) {
+                aboutShot = null
+                return@LaunchedEffect
+            }
+            /* 关于框打开期间**持续刷新**模糊底图 —— 先生 2026-12-22 要求：
+               「背景模糊了，但画面还要继续动」，只拍一帧是定帧，不行。
+               每 ~33ms 重抓一帧（30fps），复用同一块 Bitmap；每次 asImageBitmap()
+               产新 wrapper 赋给 aboutShot → Compose 重绘 Image(blur 12dp) → 画面在动。 */
+            withContext(Dispatchers.IO) {
+                var buf: android.graphics.Bitmap? = null
+                while (true) {
+                    val v = surfaceView
+                    if (v != null) {
+                        val shot = captureSurfaceBitmapInto(v, buf)
+                        if (shot != null) {
+                            buf = shot.first
+                            val image = shot.second
+                            withContext(Dispatchers.Main.immediate) {
+                                if (showAbout) aboutShot = image
+                            }
+                        }
+                    }
+                    delay(33)
+                }
+                /* 不在这里 recycle buf：aboutShot 可能还引用着它（Compose 正在画上一帧），
+                   回收会崩。协程取消时 buf 失去引用，交给 GC。 */
+            }
+        }
         var colorMode by remember { mutableStateOf(0) }
         var stateNote by remember { mutableStateOf("") }
         /* toast 文案与显隐：stateNote 变化 → 显示 5 秒 → 自动隐藏（照 Web 版 5000ms）。 */
@@ -786,6 +942,24 @@ private fun EmulatorScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
+                /* 🔴 2026-12-22 先生：「背景有模糊，但只是画面之外的地方模糊了，
+                   画面本身没有模糊效果」。
+                   —— SurfaceView 的 Surface 是独立合成层，Modifier.blur 画不到它上面。
+                   做法：showAbout 时贴一张 PixelCopy 截图（aboutShot）并加 blur，
+                   视觉上等价于「画面被冻住并糊了」。
+                   放在 AndroidView 之后 = 在画面之上，但只盖画面区域（fillMaxSize
+                   在 screenContent 的 Box 内，即画面框）。 */
+                if (showAbout && aboutShot != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = aboutShot!!,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(12.dp),
+                    )
+                }
+
                 /* ---- 「已关机」提示（照 Web 版 EmulatorCanvas.tsx:1241）----
                  *
                  * 只在断电时出现，盖在**屏幕内腔**上而不是整个容器 ——
@@ -921,7 +1095,38 @@ private fun EmulatorScreen(
             }
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        /* 🔴 2026-12-22 先生：「安卓版点开『关于』后，没有背景模糊效果」。
+         *
+         * 为什么之前做不出来：关于是 Compose `Dialog`，它开的是**独立 Window**，
+         * 窗口里的内容无法模糊窗口外的主界面 —— 只能在 Dialog 内部加模糊，
+         * 而那样会把弹窗自己的文字也糊掉（见 AboutDialog.kt 里「第三次修」的注释）。
+         *
+         * 正解：**模糊加在主界面这一层**（showAbout 为真时），Dialog 是独立窗口、
+         * 不受这个 blur 影响，于是「底下的模拟器画面是糊的、关于窗口是清晰的」
+         * —— 等价于 Web 版的 `backdrop-filter: blur(2px)`。
+         *
+         * 用的是 `Modifier.blur`：API 31+ 走 RenderEffect 真模糊，
+         * API 31 以下 Compose 自动回退为不模糊（不做假效果）。
+         * 模糊半径取 2dp，与 Web 版 `blur(2px)` 同一档 —— 只要「看得出糊了」，
+         * 不追求浓到看不清画面。
+         * 必须套在 `graphicsLayer` 生效的层上：`Modifier.blur` 自带 layer。 */
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                /* Modifier.blur 在这里只糊得到「顶栏/底栏」这类 Compose 自绘内容，
+                   画面本身（SurfaceView 独立合成层）糊不到 —— 所以另外在
+                   screenContent 里贴 PixelCopy 截图的模糊版。
+                   两个一起用：截图失败时至少还有这层的模糊（上一版删掉它又截不到图，
+                   结果整个模糊都没了 —— 先生 2026-12-22 指出「连画面之外的文字
+                   也没有模糊了」）。 */
+                .then(
+                    if (showAbout) {
+                        Modifier.blur(2.dp)
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             if (fullscreenOn) {
                 /* 画面全屏（先生 2026-12-21）：只留模拟器画面，隐藏顶栏、功能键栏、
                    底栏、外设面板、toast 等一切其他内容；画面按自身比例居中，不溢出屏幕。
@@ -1111,7 +1316,17 @@ private fun EmulatorScreen(
                                    功能键栏必须留着，否则用户收起输入法后
                                    Esc/Tab/Ctrl 就一起没了，正是先生指出的错误。 */
                                 imeOn = imeOn,
-                                onToggleIme = { imeOn = !imeOn },
+                                onToggleIme = {
+                                    /* 按**真实**可见性决定收起还是呼出 —— 不能盲翻 imeOn：
+                                       用户用返回键收起键盘后 imeOn 仍是 true，第一下会
+                                       被当成「收起」（看起来没反应）→ 要点两次。 */
+                                    if (imeVisible) {
+                                        imeOn = false
+                                    } else {
+                                        imeOn = true
+                                        imeTick++
+                                    }
+                                },
                             )
                         }
                     }
@@ -1252,8 +1467,73 @@ private fun EmulatorScreen(
                 // 焦点状态必须同步给 Activity：它决定 dispatchKeyEvent 是否放行给输入法。
                 .onFocusChanged { state ->
                     onInputFocusChanged(state.isFocused)
+                    /* 焦点真正到手时再呼一次输入法（show 早于焦点落地会被系统丢弃）。 */
+                    if (state.isFocused && keyboardOn && imeOn) {
+                        showIme(keyboard, romContext, composeView)
+                    }
                 },
         )
+}
+
+/**
+ * 抓取 SurfaceView 当前一帧到指定 Bitmap（可复用），返回 (复用的 Bitmap, ImageBitmap)。
+ *
+ * 用于「关于」弹窗的动态模糊背景（2026-12-22）：
+ *   SurfaceView 的 Surface 是独立合成层，Compose 的 Modifier.blur 碰不到它 ——
+ *   只能先拍下来再模糊。关于框打开期间**反复**调用本函数刷新同一块 Bitmap，
+ *   背景里就能看见画面继续在动（v149 之前只拍一帧 → 冻住的定帧）。
+ *
+ * reuse：上一轮的 Bitmap，尺寸相同就直接覆盖它（避免每帧分配 8MB 触发 GC 抖动）；
+ *        尺寸变了或为 null 就新建。调用方负责回收它。
+ *
+ * 用 `PixelCopy`（API 24+）从 Surface 直接拷贝；失败（如 Surface 不可用、
+ * 正在重建）返回 null，调用方这次跳过刷新（不崩）。
+ * 阻塞等待最多 500ms —— 调用点在 IO 线程，不能在主线程调（回调 post 到主线程，会死锁）。
+ */
+private fun captureSurfaceBitmapInto(
+    view: EmulatorSurfaceView?,
+    reuse: android.graphics.Bitmap?,
+): Pair<android.graphics.Bitmap, androidx.compose.ui.graphics.ImageBitmap>? {
+    if (view == null) return null
+    val v = view
+    if (android.os.Build.VERSION.SDK_INT < 24) return null
+    val w = v.width
+    val h = v.height
+    if (w <= 0 || h <= 0) return null
+    return try {
+        val bmp = if (reuse != null && !reuse.isRecycled &&
+            reuse.width == w && reuse.height == h
+        ) {
+            reuse
+        } else {
+            /* 尺寸变了就新建。
+               ⚠️ 不要在这里 recycle 旧的：上一层的 Image(aboutShot) 还引用着同一块
+               底层 Bitmap，正在绘制时回收会崩（trying to use a recycled bitmap）。
+               交给 GC 就行（尺寸变化是极罕见的情况）。 */
+            android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val ok = java.util.concurrent.atomic.AtomicBoolean(false)
+        val listener = object : android.view.PixelCopy.OnPixelCopyFinishedListener {
+            override fun onPixelCopyFinished(copyResult: Int) {
+                if (copyResult == android.view.PixelCopy.SUCCESS) ok.set(true)
+                latch.countDown()
+            }
+        }
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        /* 优先用 Surface 版：SurfaceView 的 Surface 就是画面本身，
+           PixelCopy 直接面向它拷；退回到 View 版（对 SurfaceView 需 View 已 attach）。 */
+        val surface = try { (v as? android.view.SurfaceView)?.holder?.surface } catch (_: Throwable) { null }
+        if (surface != null && surface.isValid) {
+            android.view.PixelCopy.request(surface, bmp, listener, handler)
+        } else {
+            android.view.PixelCopy.request(v, bmp, listener, handler)
+        }
+        latch.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        if (ok.get()) bmp to bmp.asImageBitmap() else { bmp.recycle(); null }
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 /**

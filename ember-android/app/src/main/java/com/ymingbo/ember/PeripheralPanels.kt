@@ -151,6 +151,7 @@ private fun PeripheralNote(
 /** 面板内的小按钮 —— keycap 质感（对齐 Web 版 .btn）。 */
 @Composable
 private fun PanelButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var pressed by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
@@ -164,6 +165,7 @@ private fun PanelButton(text: String, onClick: () -> Unit, enabled: Boolean = tr
             .border(1.dp, PanelBorder, RoundedCornerShape(3.dp))
             .clickable(enabled = enabled) {
                 pressed = true
+                UiSfx.click(context)
                 onClick()
                 pressed = false
             }
@@ -182,6 +184,7 @@ fun ModemPanel(
     logo: androidx.compose.ui.graphics.ImageBitmap?,
     onTogglePower: (Boolean) -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     // 机身：米色渐变 + 细边框 + 内高光（对应 .modem-case）。
     val caseShape = RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
@@ -307,7 +310,7 @@ fun ModemPanel(
                             )
                         }
                         .border(2.dp, Color(0xFF131611), RoundedCornerShape(4.dp))
-                        .clickable { onTogglePower(!modemUi.powered) },
+                        .clickable { UiSfx.get(context).toggle(!modemUi.powered); onTogglePower(!modemUi.powered) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceEvenly,
                 ) {
@@ -326,6 +329,7 @@ fun ModemPanel(
             PeripheralNote(
                 "裕兴瀛海威时空复活站",
                 modifier = Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                    UiSfx.click(context)
                     runCatching { uriHandler.openUri("https://ms.ymingbo.cn:8764/") }
                 },
                 link = true,
@@ -493,6 +497,7 @@ fun HardwareKey(
 ) {
     /* CSS .hardware-key:active:not(:disabled) { transform: translateY(1px) }
        手动 pressed 标志在同一帧置真又置假，看不到按下态；改用 interactionSource 实时取。 */
+    val context = androidx.compose.ui.platform.LocalContext.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val bg = when {
@@ -542,7 +547,11 @@ fun HardwareKey(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
                 enabled = enabled,
-                onClick = onClick,
+                onClick = {
+                    /* 2026-12-22 按钮音效：硬件键按下响 key()。 */
+                    UiSfx.click(context)
+                    onClick()
+                },
             )
             .heightIn(min = minHeight)
             .padding(horizontal = horizontalPadding, vertical = 3.dp),
@@ -585,6 +594,7 @@ private fun DropdownMenuExpander(
     placeholder: String,
     onPick: (BuiltinFloppy) -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     val selected = items.firstOrNull { it.file == selectedFile }
     val displayText = selected?.label ?: placeholder
@@ -607,7 +617,7 @@ private fun DropdownMenuExpander(
                     RoundedCornerShape(3.dp),
                 )
                 .border(1.dp, Color(0xFF504638), RoundedCornerShape(3.dp))
-                .clickable { expanded = true }
+                .clickable { UiSfx.get(context).pick(); expanded = true }
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -791,6 +801,7 @@ private fun FloppyDriveFace(
     onWriteProtect: (Boolean) -> Unit,
     onExport: () -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val inserted = slot.inserted
     BoxWithConstraints(
         modifier = Modifier
@@ -1012,7 +1023,7 @@ private fun FloppyDriveFace(
                         RoundedCornerShape(3.dp),
                     )
                     .border(1.dp, Color(0xFF141A17), RoundedCornerShape(3.dp))
-                    .clickable(enabled = inserted) { onWriteProtect(!slot.writeProtected) },
+                    .clickable(enabled = inserted) { UiSfx.get(context).toggle(!slot.writeProtected); onWriteProtect(!slot.writeProtected) },
             ) {
                 /* 滑块本体：46% 宽、84% 高，写保护时靠右并变琥珀色。 */
                 Box(
@@ -1086,7 +1097,11 @@ private fun FloppyDriveFace(
                         drawLine(Color(0xFFF3E7C5), Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1f)
                     }
                     .border(1.dp, Color(0xFF6F6754), keyShape)
-                    .clickable(enabled = clickable, onClick = onClick)
+                    .clickable(enabled = clickable) {
+                        /* 2026-12-22 按钮音效。 */
+                        UiSfx.click(context)
+                        onClick()
+                    }
 
             var insertPressed by remember { mutableStateOf(false) }
             Box(
@@ -1570,6 +1585,7 @@ private fun PrinterSelect(
     onSelect: (Int) -> Unit,
     enabled: Boolean = true,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     Box {
         Row(
@@ -1579,7 +1595,7 @@ private fun PrinterSelect(
                 .alpha(if (enabled) 1f else 0.55f)
                 .background(Color(0xFF302F28), RoundedCornerShape(3.dp))
                 .border(1.dp, Color(0xFF504638), RoundedCornerShape(3.dp))
-                .clickable(enabled = enabled) { expanded = true }
+                .clickable(enabled = enabled) { UiSfx.get(context).pick(); expanded = true }
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

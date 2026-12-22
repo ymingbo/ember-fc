@@ -138,6 +138,7 @@ private fun SegmentedRow(
     current: Int,
     onPick: (Int) -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     Column(modifier = Modifier.padding(top = 6.dp)) {
         if (label.isNotEmpty()) {
             Text(text = label, color = MachineSkin.TextPrimary, fontSize = 11.sp)
@@ -161,7 +162,7 @@ private fun SegmentedRow(
                             if (selected) Modifier.keycap(radius = 5.dp)
                             else Modifier.clip(RoundedCornerShape(5.dp)),
                         )
-                        .clickable { onPick(value) }
+                        .clickable { UiSfx.get(context).pick(); onPick(value) }
                         .padding(vertical = 7.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -181,11 +182,12 @@ private fun SegmentedRow(
 /** 开关行：左侧标签 + 右侧拨动块。对应 Web 版 .switch。 */
 @Composable
 private fun ToggleRow(label: String, hint: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp)
-            .clickable { onChange(!on) },
+            .clickable { UiSfx.get(context).toggle(!on); onChange(!on) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -240,6 +242,7 @@ internal enum class PowerState { Off, Ready, On, Paused }
 
 @Composable
 private fun ActionRow(vararg buttons: ActionButton) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var pressedIndex by remember { mutableStateOf(-1) }
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -284,7 +287,11 @@ private fun ActionRow(vararg buttons: ActionButton) {
                                 tryAwaitRelease()
                                 pressedIndex = -1
                             },
-                            onTap = { btn.onClick() },
+                            onTap = {
+                                /* 2026-12-22 按钮音效：照 Web 版 uiSfx.key()。 */
+                                UiSfx.click(context)
+                                btn.onClick()
+                            },
                         )
                     }
                     .padding(horizontal = 4.dp, vertical = 7.dp),
@@ -714,7 +721,7 @@ internal fun ControlPanelHost(
                                     .background(Color.Transparent)
                             },
                         )
-                        .clickable { onTab(key) }
+                        .clickable { UiSfx.click(context); onTab(key) }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -892,6 +899,7 @@ internal fun CheatPanel(controller: EmulatorController) {
 /** 紧凑键帽按钮（Web: .btn.btn-compact，minWidth 44dp，不参与 weight 平分）。 */
 @Composable
 private fun CompactKeycap(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var pressed by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
@@ -907,7 +915,10 @@ private fun CompactKeycap(label: String, enabled: Boolean = true, onClick: () ->
                         tryAwaitRelease()
                         pressed = false
                     },
-                    onTap = { onClick() },
+                    onTap = {
+                        UiSfx.click(context)
+                        onClick()
+                    },
                 )
             }
             .padding(horizontal = 10.dp),
@@ -968,6 +979,7 @@ private fun parseSlotRows(json: String): List<SlotRowView> = runCatching {
 
 @Composable
 internal fun SlotPanel(controller: EmulatorController) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var rows by remember { mutableStateOf<List<SlotRowView>>(emptyList()) }
     var notice by remember { mutableStateOf("") }
     var pendingSlot by remember { mutableStateOf(-1) }
@@ -1044,7 +1056,11 @@ internal fun SlotPanel(controller: EmulatorController) {
                                     RoundedCornerShape(4.dp),
                                 )
                                 .border(1.dp, Color(0xFF3A4852), RoundedCornerShape(4.dp))
-                                .clickable { expanded = true }
+                                .clickable {
+                                    /* 2026-12-22 按钮音效（下拉展开用 pick）。 */
+                                    UiSfx.get(context).pick()
+                                    expanded = true
+                                }
                                 .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

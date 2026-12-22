@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.ui.draw.alpha
@@ -351,6 +353,26 @@ internal fun MachineTopBar(
     val context = androidx.compose.ui.platform.LocalContext.current
     /* 错误原文弹窗开关（点状态文字上的红字打开）。 */
     var showError by remember { mutableStateOf(false) }
+    /* 🔴 2026-12-22 先生：「在手机端，顶栏有点拥挤了，关于按钮被积压到只有一点，
+     * 看不到文字了」。
+     *
+     * 根因：顶栏 Row 里 [statusNote weight(1f)] 吃掉剩余宽度，
+     * 剩下的 logo/标题/徽标/灯珠/帧率/四个按钮只按内容定宽；宽度不够时
+     * 「关于」是纯文字钮（padding 8dp 横），最先被挤扁 —— 文字看不见。
+     *
+     * 照 Web 版手机断点的省法（app.css:876 ~ 960）：
+     *   · 手机上隐藏帧率读数（`.fps { display: none }`，省约 70dp）
+     *   · 「关于」按钮在极小屏直接隐藏（≤350px），
+     *     这里改成「保底宽度」而不是隐藏 —— 先生要的是「能看到文字」。
+     *
+     * 所以用 BoxWithConstraints 拿实际宽度，宽度 < 400dp 时：
+     *   · 不渲染帧率读数（与 Web 版一致：手机端 `display:none`）
+     *   · 「关于」强制给保底宽度，不让它被压扁
+     * 这样既解决了拥挤，又保证文字可见。 */
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+    val compactBar = maxWidth < 400.dp
     Row(
         /* 照 Web 版 .topbar：四周留缝透出点阵背板、radius 8、双层外投影，
            让它「浮」在机箱上而不是贴在边缘 —— 这是先生说的「顶栏的悬浮感」。
@@ -629,18 +651,25 @@ internal fun MachineTopBar(
          * 原来安卓是一行普通文字「60 FPS」，两端读数看起来不是一套东西，
          * 先生要求改成数码管字体。
          */
-        if (running) {
-            SegDisplay(
-                value = "%.1f".format(fps).padStart(4, '0'),
-                unit = "FPS",
-            )
-        } else {
-            Text(
-                text = "—",
-                color = MachineSkin.TextMuted,
-                fontSize = 10.sp,
-                maxLines = 1,
-            )
+        /* 🔴 2026-12-22 先生：「手机端顶栏有点拥挤了，关于按钮被积压到只有一点」。
+         * 窄屏（< 400dp）不渲染帧率读数 —— 与 Web 版手机断点
+         * `.fps { display: none }`（app.css:857，省 41px）同一口径。
+         * 顶栏挤不下时，帧率是最该让位的：画面里已有需要时才看的读数，
+         * 而「关于」按钮要保证文字可见。 */
+        if (!compactBar) {
+            if (running) {
+                SegDisplay(
+                    value = "%.1f".format(fps).padStart(4, '0'),
+                    unit = "FPS",
+                )
+            } else {
+                Text(
+                    text = "—",
+                    color = MachineSkin.TextMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                )
+            }
         }
         /* 键盘开关 —— **只在学习机机型出现**。
          *
@@ -701,6 +730,7 @@ internal fun MachineTopBar(
            所以不给它画图标，保持纯文字，免得凭空发明一个 Web 版不存在的图形。 */
         TopBarChip(label = "关于", active = false, onClick = onAbout, secondary = true)
     }
+    }   // BoxWithConstraints
 }
 
 /**
@@ -805,6 +835,7 @@ internal fun TopBarChip(
     icon: TopBarIcon? = null,
     secondary: Boolean = false,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var pressed by remember { mutableStateOf(false) }
     val shape = if (secondary) RoundedCornerShape(6.dp) else RoundedCornerShape(2.dp)
 
@@ -817,7 +848,7 @@ internal fun TopBarChip(
                     Modifier
                         .clip(shape)
                         .border(1.dp, MachineSkin.BorderSide, shape)
-                        .clickable { onClick() }
+                        .clickable { UiSfx.click(context); onClick() }
                 } else {
                     /* 手柄 / 键盘：完整键帽。
                        这里不走通用 keycap 修饰符 —— 那个是全局按键用的
@@ -866,7 +897,7 @@ internal fun TopBarChip(
                                     tryAwaitRelease()
                                     pressed = false
                                 },
-                                onTap = { onClick() },
+                                onTap = { UiSfx.click(context); onClick() },
                             )
                         }
                 },
@@ -891,7 +922,13 @@ internal fun TopBarChip(
                 if (icon != null) {
                     Modifier.size(32.dp)
                 } else {
-                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    /* 🔴 2026-12-22 先生：「手机端顶栏拥挤，关于按钮被积压到只有一点，
+                     * 看不到文字了」。
+                     * 给「关于」一个保底宽度（40dp ≈ 两个字「关于」+ 左右各 6dp 内边距），
+                     * 宽度再紧也不让它被压到看不见字。 */
+                    Modifier
+                        .widthIn(min = 40.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 },
             ),
         verticalAlignment = Alignment.CenterVertically,
@@ -929,6 +966,14 @@ internal fun TopBarChip(
                    压到 1.0 倍（11sp）又会让字贴着行盒上下沿、视觉上发扁。 */
                 lineHeight = 14.sp,
                 maxLines = 1,
+                /* 🔴 2026-12-22 先生：「手机端顶栏拥挤，关于按钮被积压到只有一点，
+                 * 看不到文字」。
+                 * 顶栏宽度不够时，纯文字的「关于」钮是唯一没有最小尺寸的元素，
+                 * 会被 Row 压到 2 个字都放不下。给文字本身设软换行关闭 +
+                 * 按钮外壳设最小宽度（见上面 Modifier.widthIn），
+                 * 这样它至少能完整显示「关于」两个字。 */
+                softWrap = false,
+                overflow = TextOverflow.Visible,
             )
         }
     }
@@ -1044,6 +1089,7 @@ internal fun BottomTab(
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var pressed by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
@@ -1057,7 +1103,7 @@ internal fun BottomTab(
                         tryAwaitRelease()
                         pressed = false
                     },
-                    onTap = { onClick() },
+                    onTap = { UiSfx.click(context); onClick() },
                 )
             }
             .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -1095,6 +1141,7 @@ internal fun FuncKeyBar(
     /** 切换系统输入法。**只翻 IME**，不动整排功能键栏（照 Web 版 setImeOpen）。 */
     onToggleIme: () -> Unit = {},
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val keys = listOf(
         Triple("Escape", "Esc", false),
         Triple("Tab", "Tab", false),
@@ -1144,6 +1191,7 @@ internal fun FuncKeyBar(
                         },
                     )
                     .clickable {
+                        UiSfx.click(context)
                         if (isModifier) onToggleModifier(code) else onTap(code)
                     }
                     .padding(vertical = 7.dp),
@@ -1193,7 +1241,7 @@ internal fun FuncKeyBar(
             modifier = Modifier
                 .width(30.dp)
                 .clip(RoundedCornerShape(5.dp))
-                .clickable { onToggleIme() }
+                .clickable { UiSfx.click(context); onToggleIme() }
                 .padding(vertical = 7.dp),
             contentAlignment = Alignment.Center,
         ) {

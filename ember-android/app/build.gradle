@@ -12,8 +12,10 @@ android {
         minSdk 24
         targetSdk 34
         // versionCode 独立递增，保证可覆盖安装旧安卓版。
-        versionCode 128
+        versionCode 152
         versionName '1.5.1'
+        // 关于弹窗显示的版本号。与 versionName 同源，改版本号只需改上面两行。
+        buildConfigField 'String', 'APP_VERSION', '"1.5.1"'
         // 阶段 1 先编 arm64-v8a（主流真机）；需要模拟器/老设备时再加 x86_64、armeabi-v7a。
         ndk {
             abiFilters 'arm64-v8a'
@@ -66,6 +68,9 @@ android {
     }
     buildFeatures {
         compose true
+        // 开启 BuildConfig：关于弹窗的版本号从这里取，避免再出现
+        // 「gradle 改了 versionName、代码里的常量忘改」这种版本号不一致。
+        buildConfig true
     }
     composeOptions {
         kotlinCompilerExtensionVersion '1.5.8'
