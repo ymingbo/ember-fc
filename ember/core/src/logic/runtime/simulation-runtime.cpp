@@ -669,6 +669,10 @@ rt::RuntimeState SimulationRuntime::bootMachine(rt::MachineBoot boot) {
     machineRom_ = boot.rom;
     machineRomFixed_ = boot.fixedRom;
     machineOptions_ = boot.options;
+    {
+      std::lock_guard lock(snapshotMutex_);
+      portConfig_ = machineOptions_.ports.has_value() ? *machineOptions_.ports : contracts::hardware::PortConfig{};
+    }
     running_ = false;
     failureReported_ = false;
     frame_ = 0;
@@ -945,6 +949,36 @@ void SimulationRuntime::inputDevicesChanged() {
   submit([this] {
     if (machine_ != nullptr) refreshInputDevices();
   });
+}
+
+void SimulationRuntime::setPortDevice(const std::string& port, const std::string& device) {
+  submit([this, port, device] {
+    /* 记进机型的端口配置：之后重新装配主机（换 ROM、重开机）也按它接。 */
+    if (!machineOptions_.ports.has_value()) machineOptions_.ports.emplace();
+    contracts::hardware::PortConfig& ports = *machineOptions_.ports;
+    bool replaced = false;
+    for (contracts::hardware::PortAssignment& assignment : ports) {
+      if (assignment.port == port) {
+        assignment.device = device;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) ports.push_back(contracts::hardware::PortAssignment{port, device});
+    {
+      std::lock_guard lock(snapshotMutex_);
+      portConfig_ = ports;
+    }
+    if (machine_ != nullptr) {
+      machine_->setPortDevice(port, device);
+      refreshInputDevices();
+    }
+  });
+}
+
+contracts::hardware::PortConfig SimulationRuntime::portConfig() {
+  std::lock_guard lock(snapshotMutex_);
+  return portConfig_;
 }
 
 void SimulationRuntime::setHideStartupFrames(bool hide) { hideStartupFrames_.store(hide, std::memory_order_relaxed); }

@@ -3,7 +3,6 @@ package com.ymingbo.ember
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
-import android.graphics.Rect
 import android.graphics.Paint
 import java.io.OutputStream
 
@@ -33,7 +32,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,7 +52,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,7 +62,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -73,14 +69,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -116,13 +110,8 @@ import kotlinx.coroutines.withContext
  * FloppyPanel 的 120ms 轮询、内置软盘下拉、导入/导出 launcher 保留 v93 版本。
  */
 
-private val PanelBg = Color(0xFF1D262C)
 private val PanelBorder = Color(0xFF3A4852)
-private val LedOff = Color(0xFF39444C)
-private val LedGreen = Color(0xFF7CFC8A)
 private val LedAmber = Color(0xFFFFC857)
-private val LedRed = Color(0xFFFF6B5E)
-private val TextDim = Color(0xFF9FB2BD)
 
 
 /** 兼容两种调用：listOf(Color) 或 listOf(Float to Color)，统一走 colorStops 重载。 */
@@ -146,34 +135,6 @@ private fun PeripheralNote(
         fontSize = 12.sp,
         textDecoration = if (link) androidx.compose.ui.text.style.TextDecoration.Underline else null,
     )
-}
-
-/** 面板内的小按钮 —— keycap 质感（对齐 Web 版 .btn）。 */
-@Composable
-private fun PanelButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var pressed by remember { mutableStateOf(false) }
-    Box(
-        modifier = Modifier
-            .padding(horizontal = 3.dp)
-            .offset(y = if (pressed) 1.dp else 0.dp)
-            .alpha(if (enabled) 1f else 0.45f)
-            .background(
-                vg(listOf(Color(0xFF39424B), Color(0xFF262D34))),
-                RoundedCornerShape(3.dp),
-            )
-            .border(1.dp, PanelBorder, RoundedCornerShape(3.dp))
-            .clickable(enabled = enabled) {
-                pressed = true
-                UiSfx.click(context)
-                onClick()
-                pressed = false
-            }
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, color = Color(0xFFE9EFF5), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-    }
 }
 
 /* ------------------------------------------------------------------ Modem */

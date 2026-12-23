@@ -115,6 +115,8 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
   void setColorSwitch(bool on) override;
   void setRegionOverride(std::optional<contracts::hardware::Region> region) override;
   void inputDevicesChanged() override;
+  void setPortDevice(const std::string& port, const std::string& device) override;
+  [[nodiscard]] contracts::hardware::PortConfig portConfig() override;
   void setHideStartupFrames(bool hide) override;
   void setFrameEventInterval(std::uint32_t frames) override;
   std::shared_future<contracts::runtime::RunOutcome> startRun(contracts::runtime::RunQuota quota) override;
@@ -236,6 +238,8 @@ class SimulationRuntime final : public contracts::runtime::RuntimeService {
 
   mutable std::mutex snapshotMutex_;
   contracts::runtime::RuntimeStatusResult snapshot_;
+  /** 运行服务里记着的端口配置（与机器当前接法一致）；可在任意线程读，用 snapshotMutex_ 保护。 */
+  contracts::hardware::PortConfig portConfig_;
 
   std::atomic<std::uint32_t> frameEventInterval_{0};
 

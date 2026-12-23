@@ -114,7 +114,13 @@ export const VirtualKeyboard = forwardRef<VirtualKeyboardHandle, VirtualKeyboard
        （如 ! 变成 1、+ 变成 =），这正是「有些符号输入不对」的原因。
        所以返回 [code, 需要Shift] 二元组。 */
     const charToKey = useCallback((ch: string): [string, boolean] | null => {
-      if (/^[a-zA-Z]$/.test(ch)) return ['Key' + ch.toUpperCase(), false];
+      /* 2026-12-23 修「按右 Shift 输入大写字母不生效」：
+         原来大写字母也返回 needShift=false，tapCode 不会发 Shift → 固件查到小写表
+         → 输入 'A' 得到的是小写 'a'。大写字母必须带 Shift。 */
+      if (/^[a-zA-Z]$/.test(ch)) {
+        const upper = ch !== ch.toLowerCase();
+        return ['Key' + ch.toUpperCase(), upper];
+      }
       if (/^[0-9]$/.test(ch)) return ['Digit' + ch, false];
       if (ch === ' ') return ['Space', false];
 
@@ -175,14 +181,30 @@ export const VirtualKeyboard = forwardRef<VirtualKeyboardHandle, VirtualKeyboard
             new Promise<void>((resolve) => {
               /* 上档符号要先按住 Shift，再按主键 —— 顺序反了核心会当成
                  普通键处理，输出的是下档字符。松开顺序也要反过来：
-                 先松主键再松 Shift，否则后续字符会被误判成上档。 */
-              if (needShift) onSendKey('ShiftLeft', true);
-              onSendKey(code, true);
-              setTimeout(() => {
-                onSendKey(code, false);
-                if (needShift) onSendKey('ShiftLeft', false);
-                resolve();
-              }, 120);
+                 先松主键再松 Shift，否则后续字符会被误判成上档。
+
+                 🔴 2026-12-23 修「BBG 机型 Shift 上下档键失效」（`+`变`=`、`*`变`8`）：
+                 顺序对了但**间隔不够**——Shift 与主键同帧按下时，固件这一帧扫描还没把
+                 Shift 状态写进 $5FED，查表直接落到小写表。BBG 固件每帧扫一次键盘：
+                 间隔 0 帧 → 小写表（`=`），间隔 1 帧起 → 大写表（`+`）。
+                 这里取 40ms（约 2 帧@50Hz）留余量。 */
+              if (needShift) {
+                onSendKey('ShiftLeft', true);
+                setTimeout(() => {
+                  onSendKey(code, true);
+                  setTimeout(() => {
+                    onSendKey(code, false);
+                    onSendKey('ShiftLeft', false);
+                    resolve();
+                  }, 120);
+                }, 40);
+              } else {
+                onSendKey(code, true);
+                setTimeout(() => {
+                  onSendKey(code, false);
+                  resolve();
+                }, 120);
+              }
             }),
         );
       },

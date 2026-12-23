@@ -10,7 +10,7 @@ interface AboutDialogProps {
 const UPSTREAM_URL = 'https://github.com/sungbindev/Ember';
 
 /** 本项目开源地址。 */
-const PROJECT_URL = 'https://github.com/ymingbo/ember-web';
+const PROJECT_URL = 'https://github.com/ymingbo/ember-fc';
 
 /**
  * 关于窗口 —— 显示当前版本号和上游移植声明。
@@ -69,11 +69,6 @@ export function AboutDialog({ open, onClose, version }: AboutDialogProps) {
           </div>
 
           <div className="about-row">
-            <span className="about-label">QQ</span>
-            <span className="about-value">79771524</span>
-          </div>
-
-          <div className="about-row">
             <span className="about-label">开源地址</span>
             <span className="about-value">
               <a
@@ -82,7 +77,7 @@ export function AboutDialog({ open, onClose, version }: AboutDialogProps) {
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                github.com/ymingbo/ember-web
+                github.com/ymingbo/ember-fc
               </a>
             </span>
           </div>
@@ -97,7 +92,16 @@ export function AboutDialog({ open, onClose, version }: AboutDialogProps) {
             >
               sungbindev/Ember
             </a>{' '}
-            开源项目。
+            开源项目，基于 GPL-3.0 授权发布。完整许可与第三方版权声明见{' '}
+            <a
+              className="about-link about-link-inline"
+              href={PROJECT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              项目仓库
+            </a>
+            。
           </p>
         </div>
       </div>

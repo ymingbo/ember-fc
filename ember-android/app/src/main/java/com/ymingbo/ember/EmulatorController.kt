@@ -182,16 +182,6 @@ class EmulatorController(private val context: Context) {
         get() = running && !paused && handle.takeIf { it != 0L }
             ?.let { EmberNative.nativeIsPoweredOn(it) } == true
 
-    /** 当前机型显示名（顶栏副标题用），未载入时返回「未载入」。
-     *
-     * 🔴 2026-12-19：machineName 存的是**机型 id**（`yuxing98` / `bbg`），
-     * 直接拿去显示会是一串英文代号，不是用户认识的机型名。
-     * currentRomName 在载入时已经算好了可读名（`MachineEntry.labelOf` 查表，
-     * 形如「裕兴 V9.2 · F型卡」），顶栏要的是这个。
-     * 卡带路径 currentRomName 被设成「卡带」或本地文件名，同样合适。 */
-    val machineLabel: String
-        get() = currentRomName.ifEmpty { machineName.ifEmpty { "未载入" } }
-
     /**
      * 当前机型 id（如 yuxing98 / bbg / bung），未载入时为空串。
      *

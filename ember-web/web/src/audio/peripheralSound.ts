@@ -12,6 +12,10 @@ export class PeripheralSound {
   private bank?: AudioBuffer;
   private voices = new Map<Channel, Voice>();
   private lastPrint = 0;
+  /* 换机/复位后的抑制窗口（AudioContext 时间戳，秒）。
+     开机时核心会重置或推进 printer activity，若直接当新事件就会「开机误响一声」。
+     对齐安卓 PeripheralSound.resetPrinter 的 printerSuppressUntil（那里是 1000ms）。 */
+  private printerSuppressUntil = 0;
   private writes: number[] = [];
   private motors: boolean[] = [];
   private variant = 0;
@@ -70,6 +74,9 @@ export class PeripheralSound {
 
   resetPrinter(activity: number) {
     this.lastPrint = activity;
+    /* 换机后 1 秒内不响：开机时核心已有的 activity 会被每帧调用看到，
+       不抑制就会误判成一次新的打印动作，响一声「开机声」。 */
+    this.printerSuppressUntil = this.ctx.currentTime + 1;
     this.fade('printer');
   }
 
@@ -78,6 +85,7 @@ export class PeripheralSound {
     this.lastPrint = activity;
     if (!model || !changes) return;
     const now = this.ctx.currentTime;
+    if (now < this.printerSuppressUntil) return;
     const voice = this.voices.get('printer');
     if (voice && voice.end > now + .025) return;
     if (changes & 0xffff) {

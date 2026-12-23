@@ -1,3 +1,44 @@
+# Ember FC v1.5.2
+
+## 输入修复
+
+- **右 Shift 失效（Web）**：部分浏览器 / 输入法按 Shift 时 `e.code` 为空串或
+  `Unidentified`，核心收到空键名直接丢弃，表现为右 Shift 按了没用。改为
+  `keyCodeOf()`：`e.code` 缺失时按 `e.key === 'Shift'` + `e.location`（1 左 / 2 右）
+  推回 `ShiftLeft` / `ShiftRight`。
+- **上档符号失效（步步高机型）**：Shift 与字符键同帧按下时固件还没把 Shift 状态写进
+  `$5FED`，查表落到小写表（`+` 变 `=`、`*` 变 `8`）。Shift 与主键之间加 40ms（约 2 帧
+  @50Hz）间隔，Web（虚拟键盘 `tapCode`）与安卓（`drainKeyQueue`）同步。
+- **虚拟键盘大写字母不带 Shift（Web）**：`charToKey` 对大写字母返回 `needShift=false`，
+  点键盘大写字母输入的是小写。
+- **输入法替换式提交吞字（安卓）**：隐藏输入框原先按长度判新增，输入法 composing /
+  自动更正提交「长度不变、内容变了」时会算出空增量（输入 `e` 之后按什么都变 `e`）。
+  改为按内容比对（剥公共前缀 / 后缀取新增），覆盖追加、替换、中间插入、重复。
+- **BBG 软驱插盘后提示「重试R,放弃F?」**：`StandardFloppyDrive::insertImage` 补
+  `changed_ = true`（与上游行为对齐）。
+
+## 体验优化
+
+- **安卓版代码清理**：删除确认无引用的死代码（`SegmentedRow` / `BottomTab` /
+  `beveledPanel` / `PanelShadow` 等 8 项）、27 条未使用 import，三处重复的 1dp 渐变
+  边框抽成 `Modifier.skinBorder()`；精简过长历史注释。
+- **安卓版音效**：`UiSfx` 清理无用的试错分支与过时注释，音色与触发语义保持与 Web 版一致。
+- **Web 版色板图标**：`.color-cycle-swatch` 8px → 12px（圆角 2px → 3px）。
+- **打印机**：开机 / 复位 1 秒内抑制打印声（对齐安卓 `printerSuppressUntil`）；
+  Web 版走纸按时间推进（14px/s，70px 回绕），不再依赖核心恒 0 的 `printerHeadOffset`。
+- **关于框**：补 GPL-3.0 授权说明与项目仓库链接（`github.com/ymingbo/ember-fc`），
+  移除 QQ 联系项。
+- **金手指输入框**：placeholder 简化为「Game Genie 码」。
+- **构建脚本**：`build-all.sh` / `build-wasm.sh` 自行加载 `env.sh`（不再依赖调用方先
+  source）；依赖安装显式带 `--include=dev`，区分 `development`（装依赖）与
+  `production`（构建）。
+- **关于框版本串**：正式版显示发布号（如 `1.5.2`），测试版显示
+  `1.5.2-test-w{WORK_VERSION}`。
+
+正式完整包 `ember-web-1.5.2-full.zip`，安卓包 `ember-android.apk`。配套服务端组件另行发布。
+
+---
+
 # Ember Web v1.5.1
 
 ## 模拟器

@@ -101,7 +101,7 @@ function useViewportHeight() {
    用来区分「给用户测的第几版」，与仓库 tag 互不干扰。 */
 
 /** 对外发布版本号 —— 跟 git tag 一致，界面显示的就是这个。只在推仓库时改。 */
-const RELEASE_VERSION: string = '1.5.1';
+const RELEASE_VERSION: string = '1.5.2';
 
 /** 工作区迭代号 —— 每次打包给用户测就 +1。不显示在界面上。
     导出是为了让打包脚本（package.py）能读出来写进使用说明，
@@ -109,7 +109,26 @@ const RELEASE_VERSION: string = '1.5.1';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.17.38';
+export const WORK_VERSION: string = '3.17.45';
+
+/**
+ * 关于框里显示的版本串（先生 2026-12-22 定）。
+ *
+ * 「以后测试版都要把版本号打在关于里面，正式版同样，打正式版版本号」——
+ * 测试版显示 `1.5.1-test-w3.17.41`（与打包文件名同规范，一行），
+ * 正式版只显示 `1.5.1`。
+ *
+ * 判断依据是构建时注入的 `__EMBER_RELEASE__`（打包脚本 `--release` 时设）。
+ * 开发态 / 测试包都走 `-test-w...` 分支。
+ */
+declare const __EMBER_RELEASE__: string;
+const TEST_VERSION_SUFFIX: string =
+  (typeof __EMBER_RELEASE__ !== 'undefined' && __EMBER_RELEASE__ === '1')
+    ? ''
+    : `-test-w${WORK_VERSION}`;
+
+/** 关于框显示版本（正式版 1.5.1 / 测试版 1.5.1-test-w3.17.41）。 */
+const ABOUT_VERSION: string = `${RELEASE_VERSION}${TEST_VERSION_SUFFIX}`;
 
 /**
  * 内置机型 ROM —— 点一下直接加载开机。
@@ -1393,7 +1412,7 @@ export default function App() {
                   type="text"
                   className="cheat-input"
                   value={cheatCode}
-                  placeholder="Game Genie 码，如 SXIOPO"
+                  placeholder="Game Genie 码"
                   aria-label="Game Genie 金手指码"
                   spellCheck={false}
                   autoComplete="off"
@@ -1840,7 +1859,7 @@ export default function App() {
       <AboutDialog
         open={showAbout}
         onClose={() => setShowAbout(false)}
-        version={RELEASE_VERSION}
+        version={ABOUT_VERSION}
       />
     </div>
   );

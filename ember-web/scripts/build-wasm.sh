@@ -9,9 +9,21 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WEB_DIR="$HERE/../web"
 BUILD_DIR="${BUILD_DIR:-$HERE/../build}"
 OUT_DIR="$WEB_DIR/public/wasm"
+# 项目根目录（env.sh 在这里）
+REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 
+# 自己加载 Emscripten 环境，不依赖调用方先 source（2026-12-22 隔离测试实测：
+# 裸跑本脚本会报「找不到 emcmake」并中断整条构建链）。
 if ! command -v emcmake >/dev/null 2>&1; then
-  echo "找不到 emcmake：请先安装并激活 Emscripten SDK（source emsdk_env.sh）。" >&2
+  if [ -f "$REPO_ROOT/env.sh" ]; then
+    echo "==> 加载 Emscripten 环境（$REPO_ROOT/env.sh）"
+    # shellcheck disable=SC1090
+    source "$REPO_ROOT/env.sh"
+  fi
+fi
+if ! command -v emcmake >/dev/null 2>&1; then
+  echo "错误：找不到 emcmake，且无法通过 env.sh 加载。" >&2
+  echo "请先安装并激活 Emscripten SDK，或检查 $REPO_ROOT/env.sh。" >&2
   exit 1
 fi
 

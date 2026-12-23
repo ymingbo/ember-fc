@@ -82,6 +82,19 @@ function isTextEntryTarget(target: EventTarget | null): boolean {
   return target.isContentEditable;
 }
 
+/**
+ * 取按键的 KeyboardEvent.code，给 Shift 等修饰键兜一层底。
+ *
+ * 有些浏览器/输入法在按 Shift（尤其是右 Shift）时不给 code（空串或
+ * "Unidentified"），这时核心收到的就是空键名、直接丢弃，表现为「这个 Shift 按了没用」。
+ * 这种情况用 key + location 把 code 推回来：location 1 是左、2 是右。
+ */
+function keyCodeOf(e: KeyboardEvent): string {
+  if (e.code && e.code !== 'Unidentified') return e.code;
+  if (e.key === 'Shift') return e.location === 2 ? 'ShiftRight' : 'ShiftLeft';
+  return e.code;
+}
+
 export function KeyboardController({
   port,
   onButtonDown,
@@ -117,15 +130,16 @@ export function KeyboardController({
           'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
           'Space', 'Tab', 'Enter', 'Backspace',
         ];
-        if (preventCodes.includes(e.code)) {
+        const code = keyCodeOf(e);
+        if (preventCodes.includes(code)) {
           e.preventDefault();
         }
         // 核心处理长按；浏览器的连发不应在复位或失焦清键后重新按下。
         if (e.repeat) return;
-        onSendKey(e.code, true);
+        onSendKey(code, true);
         // 同时也检查是否是手柄按键，保持兼容
-        if (e.code in keyMap) {
-          onButtonDown(port, keyMap[e.code]);
+        if (code in keyMap) {
+          onButtonDown(port, keyMap[code]);
         }
         return;
       }
@@ -160,12 +174,13 @@ export function KeyboardController({
           'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
           'Space', 'Tab', 'Enter', 'Backspace',
         ];
-        if (preventCodes.includes(e.code)) {
+        const code = keyCodeOf(e);
+        if (preventCodes.includes(code)) {
           e.preventDefault();
         }
-        onSendKey(e.code, false);
-        if (e.code in keyMap) {
-          onButtonUp(port, keyMap[e.code]);
+        onSendKey(code, false);
+        if (code in keyMap) {
+          onButtonUp(port, keyMap[code]);
         }
         return;
       }

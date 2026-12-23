@@ -57,6 +57,13 @@ export default defineConfig({
         __EMBER_WASM_SIZE__: JSON.stringify(s.wasmSize),
         __EMBER_DATA_HASH__: JSON.stringify(s.dataHash),
         __EMBER_WASM_HASH__: JSON.stringify(s.wasmHash),
+        /* 🔴 2026-12-22 先生：「以后测试版都要把版本号打在关于里面，
+         * 正式版同样，打正式版版本号」。
+         * 由打包脚本注入：`--release` 时 `__EMBER_RELEASE__='1'`，
+         * 关于框显示纯发布号（如 v1.5.1）；否则显示
+         * `v1.5.1-test-w3.17.41`（与打包文件名同规范）。
+         * 环境变量 EMBER_RELEASE=1 由 package-dist.py 设置。 */
+        __EMBER_RELEASE__: JSON.stringify(process.env.EMBER_RELEASE === '1' ? '1' : '0'),
       };
     })(),
   },

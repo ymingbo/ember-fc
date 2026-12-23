@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -130,54 +129,6 @@ private fun PanelCard(
     }
 }
 
-/** 分段选择器：把一组互斥选项排成一行，选中项高亮。对应 Web 版的 <select>。 */
-@Composable
-private fun SegmentedRow(
-    label: String,
-    options: List<Pair<Int, String>>,
-    current: Int,
-    onPick: (Int) -> Unit,
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Column(modifier = Modifier.padding(top = 6.dp)) {
-        if (label.isNotEmpty()) {
-            Text(text = label, color = MachineSkin.TextPrimary, fontSize = 11.sp)
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xFF2A323B)),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            for ((value, text) in options) {
-                val selected = value == current
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        /* 选中项用键帽形态（跟标签栏同一套），未选中透明。
-                           这样「分段选择」和「一级标签」在视觉上是同一种交互。 */
-                        .then(
-                            if (selected) Modifier.keycap(radius = 5.dp)
-                            else Modifier.clip(RoundedCornerShape(5.dp)),
-                        )
-                        .clickable { UiSfx.get(context).pick(); onPick(value) }
-                        .padding(vertical = 7.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = text,
-                        color = Color(0xFFE9EFF5),
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-}
 
 /** 开关行：左侧标签 + 右侧拨动块。对应 Web 版 .switch。 */
 @Composable
@@ -694,13 +645,7 @@ internal fun ControlPanelHost(
                 .fillMaxWidth()
                 .floatingCard(radius = 8.dp)
                 .background(MachineSkin.Panel, RoundedCornerShape(8.dp))
-                .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(MachineSkin.BorderTop, MachineSkin.BorderSide, MachineSkin.BorderSide),
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                )
+                .skinBorder()
                 .padding(horizontal = 4.dp, vertical = 4.dp)
                 /* 高度上报给上层：toast 需要「标签栏下沿」这个 y 坐标（2026-12-19 先生要求）。 */
                 .onGloballyPositioned { coords -> onTabBarHeight(coords.size.height.toFloat()) }

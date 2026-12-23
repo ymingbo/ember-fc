@@ -21,6 +21,14 @@ const TAPE_POSITION_STEP_MS = 100;
 
 /* 打印头位移的量化粒度（像素）。见主循环里 printerHeadOffset 的用法。 */
 const PRINT_HEAD_STEP_PX = 10;
+/* 走纸推进速度（屏幕像素/秒）与回绕周期。
+   核心的 ember_printer_head_offset 是「恒返回 0」的兼容桩（见 ember_web_api.cpp），
+   拿不到真值，所以改用时间推进造出走纸观感 —— 与安卓版 PrinterPanel 的
+   LaunchedEffect 同一套比例：0.07 屏幕像素/核心像素、回绕 70 像素（2 个纸面高）。
+   参考安卓 PeripheralPanels.kt 的注释：Web 版同样拿不到真值，两端表现一致地静止；
+   安卓这边按先生要求做了时间推进，现在 Web 版也补上。 */
+const PAPER_TRAVEL_PX_PER_SEC = 14;
+const PAPER_TRAVEL_WRAP_PX = 70;
 /* 写盘快进的单次 rAF 时间预算（毫秒）：留出渲染余量，预算内能跑几帧跑几帧。 */
 const TURBO_BUDGET_MS = 12;
 
@@ -267,6 +275,10 @@ export function useEmulator() {
   const floppyMotorRef = useRef<boolean[]>([]);
 
   const lastPrinterRevisionRef = useRef(0);
+  /** 走纸累计距离（像素，已按 PAPER_TRAVEL_WRAP_PX 回绕）。核心拿不到真值，靠时间推进。 */
+  const paperTravelRef = useRef(0);
+  /** 上一帧的墙上时钟（毫秒），用来算这一帧推进了多少走纸距离。 */
+  const paperTravelClockRef = useRef(0);
   const [{ pages: printerPages, revision: printerPageRevision }, setPrinterOutput] = useState({ pages: 0, revision: 0 });
   const refreshPrinterOutput = useCallback((instance: EmberWasmInstance) => {
     const revision = instance.printerPageRevision();
@@ -324,7 +336,8 @@ export function useEmulator() {
       printerPaper: hasPrinter ? instance.printerGetPaper() : s.printerPaper,
       printerPageHasContent: hasPrinter ? instance.printerPageHasContent() : false,
       printerPageSaved: hasPrinter ? instance.printerPageSaved() : false,
-      paperHeadOffset: hasPrinter && instance.printerPageHasContent() ? instance.printerHeadOffset() : 0,
+      /* 换机后走纸重新从头算（核心的 printerHeadOffset 是恒 0 的桩，不能用）。 */
+      paperHeadOffset: 0,
       hasTape,
     }));
 
@@ -529,7 +542,16 @@ export function useEmulator() {
         motors[i] = instance.floppyMotorRunning(i);
         mechanical.current?.drive(i, motors[i], instance.floppyWrites(i));
       }
-      if (instance.hasPrinter()) mechanical.current?.printer(instance.printerActivity(), instance.printerGetModel());
+      /* 打印机：打印头活动位图变化即触发敲击/走纸声。
+         开机/复位时核心可能重置或推进 activity，但此时当前页没有内容 ——
+         不加这层判断就会「开机误响一声」。对齐安卓 EmulatorController.tickPeripheralSound
+         的 model != 0 && pageHasContent != 0 条件。 */
+      if (instance.hasPrinter()) {
+        const printerModel = instance.printerGetModel();
+        if (printerModel !== 0 && instance.printerPageHasContent()) {
+          mechanical.current?.printer(instance.printerActivity(), printerModel);
+        }
+      }
     }
 
     // FPS 计算
@@ -571,10 +593,23 @@ export function useEmulator() {
       if (instance.hasPrinter()) {
         const hasContent = instance.printerPageHasContent();
         const saved = instance.printerPageSaved();
-        /* 走纸距离量化到 10 像素（约一行）：纸上的孔位周期是 6 像素，
+        /* 走纸距离用时间推进，不用核心的 printerHeadOffset —— 那个接口是
+           恒返回 0 的兼容桩（ember_web_api.cpp: ember_printer_head_offset），
+           拿它当位移会让进纸器一动不动（安卓版 v122 修的是同一个问题）。
+           纸上有内容时按 PAPER_TRAVEL_PX_PER_SEC 推进，无内容时归零。
+           量化到 10 像素（约一行）：纸上的孔位周期是 6 像素，
            10 像素的跳变肉眼看不出来，却能把每帧一次渲染降到每秒几次。 */
+        const now = performance.now();
+        if (!hasContent) {
+          paperTravelRef.current = 0;
+        } else {
+          const elapsed = paperTravelClockRef.current ? now - paperTravelClockRef.current : 0;
+          paperTravelClockRef.current = now;
+          paperTravelRef.current =
+            (paperTravelRef.current + (elapsed / 1000) * PAPER_TRAVEL_PX_PER_SEC) % PAPER_TRAVEL_WRAP_PX;
+        }
         const headOffset = hasContent
-          ? Math.round(instance.printerHeadOffset() / PRINT_HEAD_STEP_PX) * PRINT_HEAD_STEP_PX
+          ? Math.round(paperTravelRef.current / PRINT_HEAD_STEP_PX) * PRINT_HEAD_STEP_PX
           : 0;
         setState((s) => (
           s.printerPageHasContent === hasContent &&
@@ -698,6 +733,9 @@ export function useEmulator() {
       refreshTape(instance);
       lastPrinterRevisionRef.current = instance.printerPageRevision();
       setPrinterOutput({ pages: 0, revision: lastPrinterRevisionRef.current });
+      /* 换机后走纸归零，时钟也重置 —— 否则新机的走纸距离会从上一台机器接着算。 */
+      paperTravelRef.current = 0;
+      paperTravelClockRef.current = 0;
       mechanical.current?.resetPrinter(instance.printerActivity());
       setPadPortCount(Math.max(1, instance.padPortCount()));
 
@@ -1260,6 +1298,9 @@ export function useEmulator() {
     if (instance.printerGetModel() && instance.printerPageHasContent()) mechanical.current?.play('paper');
     instance.printerFlushPage();
     refreshPrinterOutput(instance);
+    /* 退纸后新一张从头打印，走纸距离归零、时钟重置。 */
+    paperTravelRef.current = 0;
+    paperTravelClockRef.current = 0;
     setState((s) => ({ ...s, printerPageHasContent: false, printerPageSaved: false, paperHeadOffset: 0 }));
   }, [refreshPrinterOutput]);
 

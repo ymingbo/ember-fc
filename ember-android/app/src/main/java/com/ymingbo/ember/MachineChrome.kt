@@ -11,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,10 +39,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,12 +105,6 @@ internal object MachineSkin {
     /** 键帽顶部内高光（.btn box-shadow: inset 0 1px 0 rgba(255,255,255,.14)）。 */
     val KeyInsetTop = Color(0x24FFFFFF)
 
-    /** 面板底（--bg-surface + linear-gradient(180deg,#282f39,#222a33)）。 */
-    val PanelFaceTop = Color(0xFF282F39)
-    val PanelFaceBottom = Color(0xFF222A33)
-    /** 面板边框：上沿 #46515a、其余 #353f46（比顶栏那套略暗一档）。 */
-    val PanelBorderTop = Color(0xFF46515A)
-    val PanelBorderSideC = Color(0xFF353F46)
     /** 面板 bevel：顶部白色高光 + 底部深色内影（--bevel）。 */
     val BevelTop = Color(0x21FFFFFF)
     val BevelBottom = Color(0x70060A0E)
@@ -122,9 +112,6 @@ internal object MachineSkin {
     /** 外投影两层：近处紧贴的实影 + 远处扩散虚影（顶栏用这套）。 */
     val ShadowNear = Color(0xB80A0E15)
     val ShadowFar = Color(0x5810141A)
-    /** 面板投影：单层近影（--panel 用 --bevel，没有外投影）。 */
-    val PanelShadow = Color(0x660A0E15)
-
     /** 面板标题的丝印蚀刻色（--etch）与其下方分隔线。 */
     val Etch = Color(0xFF8A9AA6)
     val EtchShadow = Color(0xFF181E25)
@@ -229,40 +216,20 @@ internal fun Modifier.floatingCard(
         )
     }
 
+
 /**
- * 面板修饰符 —— 对应 Web 版 `.panel`。
- *
- * 比顶栏「贴地」一档：没有双层外投影，只有 bevel
- * （顶部白色内高光 + 底部深色内影）和上亮下暗的边框。
- * 因为面板是嵌在机箱里的，不是浮在上面的。
+ * 面板镶边：1dp 渐变描边，上沿比其余三边亮一档（#49545f vs #39414a）——
+ * 上沿倒角高光是「镶上去的铭牌」感的关键。三处面板共用。
  */
-internal fun Modifier.beveledPanel(radius: Dp = 2.dp): Modifier = this
-    .clip(RoundedCornerShape(radius))
-    .background(
-        Brush.verticalGradient(listOf(MachineSkin.PanelFaceTop, MachineSkin.PanelFaceBottom)),
-        RoundedCornerShape(radius),
-    )
+internal fun Modifier.skinBorder(radius: Dp = 8.dp): Modifier = this
     .border(
         width = 1.dp,
         brush = Brush.verticalGradient(
-            listOf(MachineSkin.PanelBorderTop, MachineSkin.PanelBorderSideC, MachineSkin.PanelBorderSideC),
+            listOf(MachineSkin.BorderTop, MachineSkin.BorderSide, MachineSkin.BorderSide),
         ),
         shape = RoundedCornerShape(radius),
     )
-    .drawBehind {
-        /* --bevel: inset 0 1px rgba(255,255,255,.13), inset 0 -2px rgba(6,10,14,.44) */
-        drawRect(
-            color = MachineSkin.BevelTop,
-            topLeft = Offset.Zero,
-            size = Size(size.width, 1.dp.toPx()),
-        )
-        val b = 2.dp.toPx()
-        drawRect(
-            color = MachineSkin.BevelBottom,
-            topLeft = Offset(0f, size.height - b),
-            size = Size(size.width, b),
-        )
-    }
+
 
 /**
  * 丝印标题 —— 对应 Web 版 `.panel-title`（蚀刻字 + 右侧渐隐分隔线）。
@@ -395,15 +362,7 @@ internal fun MachineTopBar(
                 ),
                 RoundedCornerShape(8.dp),
             )
-            /* border-top 比其余三边亮一档（#49545f vs #39414a）：
-               上沿倒角高光，是「镶上去的铭牌」感的关键。 */
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    listOf(MachineSkin.BorderTop, MachineSkin.BorderSide, MachineSkin.BorderSide),
-                ),
-                shape = RoundedCornerShape(8.dp),
-            )
+            .skinBorder()
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -1081,46 +1040,6 @@ private fun TopBarIconGlyph(icon: TopBarIcon, tint: Color) {
 
 
 
-/** 底栏单个栏目按钮：图标位 + 文字，选中态用强调色。 */
-@Composable
-internal fun BottomTab(
-    label: String,
-    badge: String?,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var pressed by remember { mutableStateOf(false) }
-    Column(
-        modifier = Modifier
-            .offset(y = if (pressed) 1.dp else 0.dp)
-            .keycap(pressed = pressed, enabled = enabled, radius = 6.dp)
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectTapGestures(
-                    onPress = {
-                        pressed = true
-                        tryAwaitRelease()
-                        pressed = false
-                    },
-                    onTap = { UiSfx.click(context); onClick() },
-                )
-            }
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = label,
-            color = if (enabled) MachineSkin.TextPrimary else MachineSkin.TextMuted.copy(alpha = 0.45f),
-            fontSize = 12.sp,
-            maxLines = 1,
-        )
-        if (badge != null) {
-            Text(text = badge, color = MachineSkin.Accent, fontSize = 9.sp, maxLines = 1)
-        }
-    }
-}
-
 /**
  * 功能键栏：Esc / Tab / Ctrl / 方向键 / Enter。
  *
@@ -1159,13 +1078,7 @@ internal fun FuncKeyBar(
             .padding(horizontal = 8.dp)
             .floatingCard(radius = 8.dp)
             .background(MachineSkin.Panel, RoundedCornerShape(8.dp))
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    listOf(MachineSkin.BorderTop, MachineSkin.BorderSide, MachineSkin.BorderSide),
-                ),
-                shape = RoundedCornerShape(8.dp),
-            )
+            .skinBorder()
             .padding(horizontal = 4.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1206,36 +1119,13 @@ internal fun FuncKeyBar(
             }
         }
         /*
-         * 右端那颗键 = 「呼出 / 折叠手机键盘」。手指已经在这一排上了，
-         * 就地放一个，不用跑回顶栏找。
-         *
-         * 🔴 2026-12-19 先生指出「最右边那个键盘按钮逻辑错误，不应该跟顶栏键盘按钮
-         * 一样，应该是呼出和折叠手机键盘，你对照 web 版检查」。
-         * 对照 Web 版 App.tsx:1520-1552 后确认两点都错了：
-         *
-         *   ① **逻辑错**（严重）：原来走 onHideKeyboard，把 keyboardOn 置 false，
-         *      结果连整排功能键栏一起干掉 —— 等于和顶栏 ⌨ 同一个作用。
-         *      Web 版是 `setImeOpen(v => !v)`，**只翻系统输入法**，
-         *      功能键栏留着（注释原文：「按键栏本身留着不动」）。
-         *      这一排本来就是为「系统键盘挡着按不到 Esc/Tab/Ctrl」而做的，
-         *      收起 IME 却把这排也关掉，等于把解决问题的工具一起收走了。
-         *      现在改走 onToggleIme，来回切换 IME 而不动布局。
-         *
-         *   ② **图标错**：原来用虚线框 + 三排小点，只画了个键盘，
-         *      看不出「呼出/收起」的方向语义。
-         *      Web 版是「**键盘 + 向上箭头**」：箭头在上、键盘在下，
-         *      表意「把键盘顶上来」；收起时同一个图标按 aria/title 表达反向。
-         *      这里照该 SVG（viewBox 0 0 16 16）逐条重画：
-         *        · 箭头 M8 1.2 L11.4 4.6 / M8 1.2 L4.6 4.6 / M8 1.2 V7.4（竖干）
-         *        · 键盘外框 rect 1.4,8.6 13.2×6.2 rx1.3
-         *        · 触点 M4 11.2 H5.2 / M7.4 11.2 H8.6 / M10.8 11.2 H12
-         *
-         * 配色照 Web 版 .func-key-ime：**不随状态换色** ——
-         * 系统键盘一弹出来就把它自己盖住了，变色用户看不到，
-         * 平白多一种视觉状态。开/关只体现在语义（无障碍）上。
-         * 这里用 TextMuted（对应 --text-dim）。
-         *
-         * 宽度照 Web 版 flex: 0 0 30px —— 固定窄宽，不跟其它键平分。
+         * 右端那颗键 = 「呼出 / 折叠手机键盘」。手指已经在这一排上了，就地放一个。
+         * 照 Web 版 App.tsx:1520-1552：只翻系统输入法（setImeOpen），**整排功能键栏留着**；
+         * 图标是「键盘 + 向上箭头」（viewBox 0 0 16 16）：
+         *   箭头 M8 1.2 L11.4 4.6 / M8 1.2 L4.6 4.6 / M8 1.2 V7.4
+         *   外框 rect 1.4,8.6 13.2×6.2 rx1.3；触点 M4 11.2 H5.2 / M7.4 11.2 H8.6 / M10.8 11.2 H12
+         * 颜色不随状态变（键盘弹出即遮住，变色无意义），用 TextMuted；
+         * 宽度照 Web 版 flex: 0 0 30px，固定窄宽。
          */
         Box(
             modifier = Modifier

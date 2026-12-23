@@ -7,7 +7,6 @@ import android.media.AudioTrack
 import android.os.SystemClock
 import org.json.JSONObject
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 外设机械音效：软驱、打印机、磁带、马达。

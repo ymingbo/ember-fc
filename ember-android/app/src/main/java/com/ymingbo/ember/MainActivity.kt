@@ -10,9 +10,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
@@ -30,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,15 +48,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -81,8 +71,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import android.graphics.Rect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1428,24 +1416,23 @@ private fun EmulatorScreen(
         // 🔴 2026-12-18 关键修正：之前写的是 `value = ""` + `onValueChange` 里只发键，
         // 这在 Compose 里是**受控输入**——状态永远是空串，框架每次都会把输入框重置，
         // 输入法提交的文本被丢弃，onValueChange 甚至可能不触发。
-        // 现在改成非受控：用 remember 保存真实文本，收到就立刻转发并清空。
+        // 现在改成非受控：用 remember 保存真实文本，收到就转发（缓冲不清空，见下）。
         var inputBuffer by remember { mutableStateOf("") }
-        // 已转发过的字符数：只发新增部分，避免重复提交同一个字符。
-        var lastSubmitted by remember { mutableIntStateOf(0) }
+        // 上次收到的输入框文本：用来按**内容**比对出新增的字符。
+        // 🔴 2026-12-23 修「输入引号/e 之后所有按键都变成同一个字符」。
+        // 旧实现用长度判增量（text.length > lastSubmitted）。但输入法在 composing /
+        // 自动更正时会提交**替换式**内容（长度不变、内容变了），例如把 "e" 换成 "q" ——
+        // 长度判据算出 added 为空 → 一个字符都不发 → 输入停在上一个成功发出的字符上。
+        // 改成内容比对：剥掉与上次相同的公共前缀和公共后缀，中间那段才是这次新增的。
+        var lastText by remember { mutableStateOf("") }
         BasicTextField(
             value = inputBuffer,
             onValueChange = { text ->
-                // 🔴 2026-12-19 修「输入 8 位口令实际只发出去 7 位、少一个 0」。
-                //
-                // 原来这里是：转发完立刻 `inputBuffer = ""`。清空会触发重组，
-                // 而重组还没落地时输入法又提交了下一个字符 —— 新值被旧的空串覆盖，
-                // 那一下输入就丢了。表现就是快速输入时**随机少一个字符**。
-                //
-                // 现在两步都改：
-                //   1. 缓冲区不再清空（保持内容稳定，不做无谓重组）；
-                //   2. 只处理「新增的那部分」——取上次长度的后缀，避免重复发送。
-                val added = if (text.length > lastSubmitted) text.substring(lastSubmitted) else ""
-                lastSubmitted = text.length
+                // 新增字符 = 去掉公共前缀/后缀后夹在中间的那段。
+                // 覆盖：追加(e→eq)、替换(e→q)、中间插入(ab→axb)、重复(e→e)。
+                // 不剥后缀的话，中间插入会把已经发过的字符再发一遍。
+                val added = text.newPartAfter(lastText)
+                lastText = text
                 if (added.isNotEmpty()) {
                     for (ch in added) enqueueCharacter(controller, ch)
                 }
@@ -1557,6 +1544,16 @@ private fun captureSurfaceBitmapInto(
 private val keyQueue = ArrayDeque<Triple<String, Boolean, EmulatorController>>()
 private var keyBusy = false
 
+/** `this` 相对 [old] 新增的部分：剥掉公共前缀与公共后缀，中间那段就是新增。 */
+private fun String.newPartAfter(old: String): String {
+    if (startsWith(old)) return substring(old.length)
+    var p = 0
+    while (p < old.length && p < length && old[p] == this[p]) p++
+    var s = 0
+    while (s < old.length - p && s < length - p && old[old.length - 1 - s] == this[length - 1 - s]) s++
+    return substring(p, length - s)
+}
+
 private fun enqueueCharacter(controller: EmulatorController, ch: Char) {
     val base = shiftedBase(ch)?.toString() ?: codeOfChar(ch) ?: return
     val code = if (base.length == 1) codeOfChar(base[0]) ?: return else base
@@ -1573,15 +1570,34 @@ private fun drainKeyQueue() {
     val next = keyQueue.removeFirstOrNull() ?: return
     keyBusy = true
     val (code, withShift, controller) = next
-    if (withShift) controller.sendKey("ShiftLeft", true)
-    controller.sendKey(code, true)
-    // 键盘矩阵扫描每帧一次：按下与松开必须落在不同帧，否则矩阵里看不到。
-    controller.simHandler.postDelayed({
-        controller.sendKey(code, false)
-        if (withShift) controller.sendKey("ShiftLeft", false)
-        keyBusy = false
-        drainKeyQueue()
-    }, 60)
+    if (withShift) {
+        controller.sendKey("ShiftLeft", true)
+        // 🔴 2026-12-23 修「BBG 机型 Shift 上下档键失效」（`+`变`=`、`*`变`8`）。
+        //
+        // 固件每帧只扫一次键盘、再按帧把 Shift 状态写进 $5FED；查表前要读 $5FED 的
+        // bit5 决定走大写表还是小写表。若 Shift 与字符键在同一帧内按下，固件扫描时
+        // $5FED 里还没有 Shift 位，只能查到小写表。
+        // 间隔 0 帧 → 小写表（`=`）；间隔 1 帧起 → 大写表（`+`）。
+        // 这里取 40ms（约 2 帧@50Hz）留余量。
+        controller.simHandler.postDelayed({
+            controller.sendKey(code, true)
+            // 键盘矩阵扫描每帧一次：按下与松开必须落在不同帧，否则矩阵里看不到。
+            controller.simHandler.postDelayed({
+                controller.sendKey(code, false)
+                controller.sendKey("ShiftLeft", false)
+                keyBusy = false
+                drainKeyQueue()
+            }, 60)
+        }, 40)
+    } else {
+        controller.sendKey(code, true)
+        // 键盘矩阵扫描每帧一次：按下与松开必须落在不同帧，否则矩阵里看不到。
+        controller.simHandler.postDelayed({
+            controller.sendKey(code, false)
+            keyBusy = false
+            drainKeyQueue()
+        }, 60)
+    }
 }
 
 /** 字符 → 核心认识的按键码（浏览器 e.code 风格）。 */

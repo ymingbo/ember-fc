@@ -1,37 +1,29 @@
 package com.ymingbo.ember
 
 /*
- * ------------------------------------------------------------------------
  * 名称：UiSfx.kt
  * 说明：界面音效。按钮、开关、档位切换时发出的机械声（安卓版）。
  *
- *   移植自 Web 版 `audio/uiSfx.ts`，**同一套音色定义**：
- *     key()    普通按键：220Hz 方波 35ms              ← 所有按钮按下
- *     toggle() 拨杆：330/240Hz 方波 + 噪声 45ms       ← 开关（开/关音高不同）
- *     pick()   档位/下拉：420Hz 三角波 40ms           ← 选了某个选项
- *     relay()  继电器：噪声 45ms + 140Hz 方波         ← 开机/复位这类重动作
- *     paper()  纸张：连响四下噪声                     ← 打印、软盘弹出
- *     deny()   拒绝：180→90Hz 锯齿波 160ms            ← 操作不可用
+ * 移植自 Web 版 `audio/uiSfx.ts`，同一套音色定义：
+ *   key()    普通按键：220Hz 方波 35ms              ← 所有按钮按下
+ *   toggle() 拨杆：330/240Hz 方波 + 噪声 45ms       ← 开关（开/关音高不同）
+ *   pick()   档位/下拉：420Hz 三角波 40ms           ← 选了某个选项
+ *   relay()  继电器：噪声 45ms + 140Hz 方波         ← 开机/复位这类重动作
+ *   paper()  纸张：连响四下噪声                     ← 打印、软盘弹出
+ *   deny()   拒绝：180→90Hz 锯齿波 160ms            ← 操作不可用
  *
- *   为什么单独一个类、**整套播放都自己管**（2026-12-22 v136 先生指示「ui 音效就应该独立出来」）：
- *     · 音色定义独立：Web 版 uiSfx 是**合成音**（Oscillator + 滤波噪声），
- *       而 PeripheralSound 播的是 mechanical.wav 区间剪辑，素材不同。
- *     · **播放也独立**：自己一个 SoundPool —— 不引用 PeripheralSound 的任何字段。
- *       之前借用 PeripheralSound.playPcm 时，按钮音效要跟软驱/打印机/磁带挤同一个
- *       executor 单线程排队（外设 write 还可能阻塞几百 ms），声音就迟到几百毫秒，
- *       听感是「时有时无 / 跟点击不同步」。独立之后谁改外设音效都不会波及按钮音。
- *     · 界面音效必须与「模拟器输出音频」彻底隔离 —— 同 Web 版 uiSfx.ts 头注释。
+ * 独立一个类、整套播放自己管（2026-12-22 v136 先生指示）：
+ *   · Web 版 uiSfx 是合成音，PeripheralSound 播的是 mechanical.wav 剪辑，素材不同；
+ *   · 自己一个 SoundPool，不与软驱/打印机/磁带挤同一个 executor（否则声音迟到、
+ *     听感时有时无）；外设音效怎么改都不会波及按钮音。
  *
- *   ⚠️ 2026-12-22 v141 起改用系统 SoundPool 播放。
- *      根因：原来的 AudioAttributes 通道选错了 —— `USAGE_GAME` 在这台手机上不出声，
- *      换成 SoundPool 的 `USAGE_ASSISTANCE_SONIFICATION`（系统提示音通道）就正常
- *      且完全同步。v132–v140 的参数/数据/状态/时序日志其实全对（peak=9956、
- *      write 满、playState=3），只是声音没路由到扬声器。
- *      ⇒ 教训：日志全正常但听不到，先查 usage 通道，别先怀疑数据或时序。
- *      合成 PCM 写成 16-bit 单声道 WAV 存 cacheDir，SoundPool.load → play(id)。
+ * ⚠️ 2026-12-22 v141 起用系统 SoundPool 播放。
+ *   根因：原 AudioAttributes 的 usage 通道选错 —— `USAGE_GAME` 在这台手机上不出声，
+ *   换成 `USAGE_ASSISTANCE_SONIFICATION`（系统提示音通道）就正常且完全同步。
+ *   ⇒ 教训：日志全正常但听不到，先查 usage 通道，别先怀疑数据或时序。
+ *   合成 PCM 写成 16-bit 单声道 WAV 存 cacheDir，SoundPool.load → play(id)。
  *
- *   什么时候响：只在用户主动操作控件时（按下即响）。
- * ------------------------------------------------------------------------
+ * 什么时候响：只在用户主动操作控件时（按下即响）。
  */
 
 import android.content.Context
@@ -42,7 +34,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -66,22 +57,14 @@ class UiSfx(context: Context) {
     /** 采样率取 24000，与 PeripheralSound 一致，少一套参数。 */
     private val sampleRate = 24000
 
-    /**
-     * 播放音量（左右声道）。
-     * 2026-12-22 先生反馈按键音太大：1f → 0.3f（v143）→ 0.14f（v146，仍偏大，再调小）。
-     */
+    /** 播放音量（左右声道）。先生嫌大一路调小：1f → 0.3f(v143) → 0.14f(v146)。 */
     private val PLAY_VOLUME = 0.14f
 
     /* ---------------- 播放（系统 SoundPool 通路，完全不碰 PeripheralSound） ---------------- */
 
     /*
-     * 2026-12-22 v141 起改用系统 SoundPool。
-     *
-     * 背景：v132–v140 自建 AudioTrack 的日志一切正常（state=1 play=3 n=1080
-     * minBuf=3856、write 2160/2160、peak=9956、尾巴 45+500ms play=2）却完全无声
-     * —— 根因是 usage 通道选错（USAGE_GAME 在这台手机上不出声），换成系统提示音
-     * 通道 USAGE_ASSISTANCE_SONIFICATION 后正常且与点击完全同步。
-     * 现在的做法：音效合成一次 → 写 16-bit 单声道 WAV 到 cacheDir → load → play(id)。
+     * 系统提示音通道 USAGE_ASSISTANCE_SONIFICATION —— 必须，换 USAGE_GAME 这台手机不出声。
+     * 流程：合成一次 → 写 WAV 到 cacheDir → load（异步）→ 回调置 ready / 补播 pendingPlay。
      */
     private val soundPool: SoundPool = SoundPool.Builder()
         .setMaxStreams(4)
