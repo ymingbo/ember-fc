@@ -16,6 +16,12 @@ android {
         versionName '1.5.2'
         // 关于弹窗显示的版本号。与 versionName 同源，改版本号只需改上面两行。
         buildConfigField 'String', 'APP_VERSION', '"1.5.2"'
+        /* 正式发布标志 —— 与 Web 版 `__EMBER_RELEASE__` 同一口径（2026-12-23 先生）。
+         * 正式发布构建：EMBER_RELEASE=1 ./gradlew assembleDebug（打包脚本 --release 时设）。
+         * 有它时关于框只显示正式版本号（1.5.2）；否则显示测试版 1.5.2-test-v{versionCode}。
+         * 不能拿 BUILD_TYPE == debug 判 —— 发布的 APK 就是 debug 变体编的
+         * （debug 变体保留了调试符号、C++ 也按 -O3 编）。 */
+        buildConfigField 'String', 'BUILD_RELEASE', "\"${System.getenv('EMBER_RELEASE') == '1' ? '1' : '0'}\""
         // 阶段 1 先编 arm64-v8a（主流真机）；需要模拟器/老设备时再加 x86_64、armeabi-v7a。
         ndk {
             abiFilters 'arm64-v8a'

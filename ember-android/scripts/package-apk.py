@@ -42,6 +42,16 @@ def read_gradle_versions() -> tuple[str, int]:
     return name_m.group(1), int(code_m.group(1))
 
 
+def read_build_release() -> str | None:
+    """读生成的 BuildConfig.java 里的 BUILD_RELEASE 值（正式发布标志）。
+    None 表示找不到（老构建产物没有该字段）。"""
+    bc = ROOT / "app" / "build" / "generated" / "source" / "buildConfig" / "debug" / "com" / "ymingbo" / "ember" / "BuildConfig.java"
+    if not bc.is_file():
+        return None
+    m = re.search(r'BUILD_RELEASE\s*=\s*"([^"]*)"', bc.read_text(encoding="utf-8"))
+    return m.group(1) if m else None
+
+
 def main() -> None:
     if not APK.is_file():
         sys.exit(
@@ -53,6 +63,15 @@ def main() -> None:
 
     # 开发/测试包带上 v 号；正式包不带（先生 2026-12-22 定的规范）。
     is_release = "--release" in sys.argv
+    # 防呆（2026-12-23）：正式包必须是 EMBER_RELEASE=1 构建的，
+    # 否则关于框里显示的版本号还带 -test-v 后缀（先生已反馈过一次）。
+    build_release = read_build_release()
+    if is_release and build_release != "1":
+        sys.exit(
+            "错误：当前 APK 不是正式构建（BuildConfig.BUILD_RELEASE=%r），关于框会带测试后缀。\n"
+            "请用正式标志重建：EMBER_RELEASE=1 ./gradlew assembleDebug && "
+            "python3 scripts/package-apk.py --release" % (build_release,)
+        )
     if is_release:
         out_name = f"EmberFC-android-v{version_name}.apk"
         label = "正式发布版"

@@ -104,15 +104,18 @@ import androidx.compose.ui.draw.drawWithCache
  *   正式版 → 1.5.1
  *   测试版 → 1.5.1-test-v131
  *
- * 判断依据是 BuildConfig.BUILD_TYPE（debug 构建 = 测试版）。
- * versionCode 也从 BuildConfig 走 → 在 app/build.gradle 加 buildConfigField，
- * 保持「gradle 一处真源」。
+ * 🔴 2026-12-23 修「正式包关于框还带 -test-v 后缀」：
+ * 原来按 BuildConfig.BUILD_TYPE == "debug" 判测试版，但**发布的 APK 本身就是
+ * debug 变体**（debug 变体保留了 -g 调试符号，C++ 也按 -O3 编），于是正式包
+ * 关于框显示成了 1.5.2-test-v157。
+ * 改成用构建时注入的正式发布标志 BUILD_RELEASE（EMBER_RELEASE=1，与 Web 版
+ * `__EMBER_RELEASE__` 同一口径）：正式构建只看正式版本号（1.5.2）。
  */
 val APP_VERSION: String =
-    if (BuildConfig.BUILD_TYPE == "debug") {
-        "${BuildConfig.APP_VERSION}-test-v${BuildConfig.VERSION_CODE}"
-    } else {
+    if (BuildConfig.BUILD_RELEASE == "1") {
         BuildConfig.APP_VERSION
+    } else {
+        "${BuildConfig.APP_VERSION}-test-v${BuildConfig.VERSION_CODE}"
     }
 
 /**
