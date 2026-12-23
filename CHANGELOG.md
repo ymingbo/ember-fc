@@ -35,7 +35,7 @@
 - **关于框版本串**：正式版显示发布号（如 `1.5.2`），测试版显示
   `1.5.2-test-w{WORK_VERSION}`。
 
-正式完整包 `ember-web-1.5.2-full.zip`，安卓包 `ember-android.apk`。配套服务端组件另行发布。
+正式发布附件 `ember-web.zip`（Web 版完整包）、`ember-android.apk`（安卓版）。配套服务端组件另行发布。
 
 ---
 
