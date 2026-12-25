@@ -28,6 +28,8 @@ interface EmulatorCanvasProps {
     dy: number,
     buttons: number,
     wheel: number,
+    /** 本次是否带有效画面坐标（P3-11：显式传，不让边界层从 x/y 反推）。 */
+    hasPointer: boolean,
   ) => boolean;
   mode?: RenderMode;
   screenColor?: ScreenColor;
@@ -440,7 +442,7 @@ export function EmulatorCanvas({
            其实无限可动、根本不存在边界，两边就此脱节。
 
            现在坐标解耦：前端只报位移，光标走到哪由 ROM 自己决定。 */
-        onMouseEvent(MouseEventKind.MOVE, -1, -1, dx, dy, e.buttons, 0);
+        onMouseEvent(MouseEventKind.MOVE, -1, -1, dx, dy, e.buttons, 0, false);
         return;
       }
 
@@ -462,12 +464,12 @@ export function EmulatorCanvas({
       /* 指针在画面矩形外（外框外面那圈黑边）就不发位移。 */
       if (!isInsideScreen(e.clientX, e.clientY)) {
         if (onMouseEvent) {
-          onMouseEvent(MouseEventKind.LEAVE, x, y, 0, 0, 0, 0);
+          onMouseEvent(MouseEventKind.LEAVE, x, y, 0, 0, 0, 0, true);
         }
         return;
       }
 
-      onMouseEvent(MouseEventKind.MOVE, x, y, dx, dy, e.buttons, 0);
+      onMouseEvent(MouseEventKind.MOVE, x, y, dx, dy, e.buttons, 0, true);
     },
     [mouseEnabled, onMouseEvent, screenToFrame, isInsideScreen, mouseCaptured,
      frameUnitsPerPixel, width, height],
@@ -566,12 +568,12 @@ export function EmulatorCanvas({
          写进 lastMousePosRef 会污染触摸路径的坐标基准
          （两个模式共用这个 ref 做累加起点）。 */
       if (!mouseCaptured) lastMousePosRef.current = { x, y };
-      onMouseEvent(MouseEventKind.DOWN, x, y, 0, 0, mapButtons(e), 0);
+      onMouseEvent(MouseEventKind.DOWN, x, y, 0, 0, mapButtons(e), 0, !mouseCaptured);
       /* 左键按下时要补一次跨帧抬起（触摸板靠 touchEnd 补，鼠标没有这一步）。
          只对左键补，右键/中键的语义是长按不放。 */
       if ((e.buttons & 1) !== 0) {
         window.setTimeout(() => {
-          onMouseEvent(MouseEventKind.UP, x, y, 0, 0, 0, 0);
+          onMouseEvent(MouseEventKind.UP, x, y, 0, 0, 0, 0, !mouseCaptured);
         }, 120);
       }
     },
@@ -608,7 +610,7 @@ export function EmulatorCanvas({
       if (!mouseCaptured) lastMousePosRef.current = { x, y };
       /* 真实的抬起事件：如果 120ms 内已经由定时器补过 UP，这里再发一次也不会
          造成问题（buttons_ 置 0 是幂等的）。长按场景靠它。 */
-      onMouseEvent(MouseEventKind.UP, x, y, 0, 0, 0, 0);
+      onMouseEvent(MouseEventKind.UP, x, y, 0, 0, 0, 0, !mouseCaptured);
     },
     [mouseEnabled, onMouseEvent, screenToFrame, mouseCaptured, width, height, onPanelControl],
   );
@@ -627,7 +629,7 @@ export function EmulatorCanvas({
       if (!mouseEnabled || !onMouseEvent) return;
       const { x, y } = screenToFrame(e.clientX, e.clientY);
       lastMousePosRef.current = null;
-      onMouseEvent(MouseEventKind.LEAVE, x, y, 0, 0, 0, 0);
+      onMouseEvent(MouseEventKind.LEAVE, x, y, 0, 0, 0, 0, true);
     },
     [mouseEnabled, onMouseEvent, screenToFrame, mouseCaptured],
   );
@@ -637,7 +639,7 @@ export function EmulatorCanvas({
       if (!mouseEnabled || !onMouseEvent) return;
       e.preventDefault();
       const { x, y } = screenToFrame(e.clientX, e.clientY);
-      onMouseEvent(MouseEventKind.WHEEL, x, y, 0, 0, e.buttons, e.deltaY);
+      onMouseEvent(MouseEventKind.WHEEL, x, y, 0, 0, e.buttons, e.deltaY, true);
     },
     [mouseEnabled, onMouseEvent, screenToFrame],
   );
@@ -736,7 +738,7 @@ export function EmulatorCanvas({
       /* 和 PC 端捕获模式一致：坐标送 -1 表示"本轮没有绝对坐标"，
          核心走 move() 纯位移路径，不维护坐标副本、不 clamp。
          ROM 光标走到哪由它自己决定 —— 画面上那支指针就是 ROM 画的。 */
-      onMouseEvent(MouseEventKind.MOVE, -1, -1, moveX, moveY, 0, 0);
+      onMouseEvent(MouseEventKind.MOVE, -1, -1, moveX, moveY, 0, 0, false);
     },
     [mouseEnabled, onMouseEvent, width, height],
   );
@@ -770,12 +772,12 @@ export function EmulatorCanvas({
            表现就是点不动 —— 开机动画跳不过去就是这个原因。
 
            所以这里只发 DOWN，UP 交给下一帧的定时器发。 */
-        onMouseEvent(MouseEventKind.DOWN, pos.x, pos.y, 0, 0, MouseButtons.LEFT, 0);
+        onMouseEvent(MouseEventKind.DOWN, pos.x, pos.y, 0, 0, MouseButtons.LEFT, 0, true);
         window.setTimeout(() => {
-          onMouseEvent(MouseEventKind.UP, pos.x, pos.y, 0, 0, 0, 0);
+          onMouseEvent(MouseEventKind.UP, pos.x, pos.y, 0, 0, 0, 0, true);
         }, 120);
       } else {
-        onMouseEvent(MouseEventKind.UP, pos.x, pos.y, 0, 0, 0, 0);
+        onMouseEvent(MouseEventKind.UP, pos.x, pos.y, 0, 0, 0, 0, true);
       }
 
       lastScreenPosRef.current = null;
@@ -1117,7 +1119,7 @@ export function EmulatorCanvas({
         if (mouseEnabled && onMouseEvent) {
           /* 指针离开画面：停止核心侧虚拟指针推进（对齐上游 releasePointer）。
              坐标给画面中心，只是占位，LEAVE 不带位移。 */
-          onMouseEvent(MouseEventKind.LEAVE, width / 2, height / 2, 0, 0, 0, 0);
+          onMouseEvent(MouseEventKind.LEAVE, width / 2, height / 2, 0, 0, 0, 0, false);
         }
         /* Esc 强制退出（非主动释放）时浏览器只解 Pointer Lock、全屏还在 ——
            把全屏也一并退掉，让页面完整回到正常态，不留「无指针捕获的全屏」。 */

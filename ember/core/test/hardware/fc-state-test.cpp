@@ -189,8 +189,15 @@ TEST(FcMachineState, ACorruptedOrTruncatedStateIsRefused) {
   std::vector<std::uint8_t> truncated(saved.begin(), saved.end() - 5);
   EXPECT_EQ(errorCodeOf([&] { rig.machine.loadState(truncated); }), std::string(hw::ERROR_STATE_CORRUPT));
 
+  /* 🔴 2026-12-25 P3-13：saved 头 4 字节现在是存档格式版本号（不是段标记了），
+   * 改它得到的是「版本不兼容」而不是「损坏」—— 必须用 ERROR_STATE_VERSION。 */
+  std::vector<std::uint8_t> wrongVersion = saved;
+  wrongVersion[0] ^= 0xFFU;
+  EXPECT_EQ(errorCodeOf([&] { rig.machine.loadState(wrongVersion); }), std::string(hw::ERROR_STATE_VERSION));
+
+  /* 改段标记（版本号之后的 4 字节）才是真正的「损坏」。 */
   std::vector<std::uint8_t> wrongHeader = saved;
-  wrongHeader[0] ^= 0xFFU;
+  wrongHeader[4] ^= 0xFFU;
   EXPECT_EQ(errorCodeOf([&] { rig.machine.loadState(wrongHeader); }), std::string(hw::ERROR_STATE_CORRUPT));
 
   std::vector<std::uint8_t> extra = saved;

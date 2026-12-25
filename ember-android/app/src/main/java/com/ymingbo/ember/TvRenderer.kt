@@ -94,6 +94,24 @@ class TvRenderer(private val assets: AssetManager) {
     private var screenColorMode = 0f
 
     /**
+     * 最终上屏是否平滑（抗锯齿）—— 对应 Web 版 tvRenderer.ts 的 `smoothOutput`。
+     *
+     * 🔴 2026-12-23 先生：「安卓版 3d 电视模式画面没有抗锯齿，而 web 版有，给安卓版也加上」。
+     * 根因：Web 端 App.tsx 里 `const smooth = true`（默认开平滑），
+     * EmulatorCanvas 调 `glRenderer.setSmooth(smooth)` → `smoothOutput = true` →
+     * passScreen 采样 stretchFbo、passCombine 采样 tvFbo 时都用 GL_LINEAR；
+     * 安卓这边这两处**写死成了 GL_NEAREST**，所以 3D 模式放大后有锯齿 / 硬边。
+     *
+     * 默认 true 与 Web 的 smooth=true 对齐；设为 false 可回到 NEAREST（保留硬边）。
+     */
+    private var smoothOutput = true
+
+    /** 对应 Web 版 `setSmooth(smooth)`（EmulatorCanvas.tsx:814）。 */
+    fun setSmooth(smooth: Boolean) {
+        smoothOutput = smooth
+    }
+
+    /**
      * 设置屏幕配色（0=彩色 / 1=绿色磷光 / 2=灰白）。
      *
      * 🔴 2026-12-19 先生指出「画面色彩在 3d 模式不生效」，根因就在这里：
@@ -651,8 +669,11 @@ class TvRenderer(private val assets: AssetManager) {
            屏幕网格采样它若用 LINEAR，相邻行会被平均掉，扫描线和像素硬边
            一起糊成灰雾；NEAREST 则原样取点。stretchFbo 平时是渲染目标
            （LINEAR），只有这里当采样源，所以每帧重设一次。 */
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+        /* 按 smoothOutput 选过滤（同 Web 版 tvRenderer.ts:2003）：
+           true → GL_LINEAR 抗锯齿；false → GL_NEAREST 保留扫描线硬边。 */
+        val filt = if (smoothOutput) GLES20.GL_LINEAR else GLES20.GL_NEAREST
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, filt)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, filt)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, noiseTex)
@@ -885,9 +906,11 @@ class TvRenderer(private val assets: AssetManager) {
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tvFbo!!.tex)
-        // 最终上屏的采样方式：NEAREST 保留像素与扫描线硬边
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+        // 最终上屏的采样方式 — 按 smoothOutput 选（同 Web 版 tvRenderer.ts:2100）：
+        // true → LINEAR 抗锯齿；false → NEAREST 保留像素与扫描线硬边。
+        val filt = if (smoothOutput) GLES20.GL_LINEAR else GLES20.GL_NEAREST
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, filt)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, filt)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dsFbos[2]!!.tex)

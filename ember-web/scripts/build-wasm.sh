@@ -48,10 +48,19 @@ fi
 # Vite 构建时会把 JS 放到 /assets/ 下，emscripten 胶水代码会从同路径找 .wasm/.data
 # 因此额外复制一份到 dist/assets/，避免生产环境 404
 DIST_ASSETS="$WEB_DIR/dist/assets"
+# 🔴 2026-12-24 第三方审查 P2-3：以前写成 `cp ... 2>/dev/null || true`，
+# 把「复制失败」和「目录不存在（正常跳过）」两种情况一起吞了 ——
+# 构建显示成功、dist 里却没有 .wasm/.data，部署后浏览器 404。
+# 现在：目录不存在就跳过，存在就如实复制、失败即退出（脚本头有 set -e）。
 if [ -d "$DIST_ASSETS" ]; then
-  cp "$BUILD_DIR/ember_wasm.wasm" "$DIST_ASSETS/" 2>/dev/null || true
+  cp "$BUILD_DIR/ember_wasm.wasm" "$DIST_ASSETS/"
   if [ -f "$BUILD_DIR/ember_wasm.data" ]; then
-    cp "$BUILD_DIR/ember_wasm.data" "$DIST_ASSETS/" 2>/dev/null || true
+    cp "$BUILD_DIR/ember_wasm.data" "$DIST_ASSETS/"
+  fi
+  # 末尾校验：缺一个非空文件就失败
+  test -s "$DIST_ASSETS/ember_wasm.wasm" || { echo "ERROR: dist/assets/ember_wasm.wasm 缺失或为空" >&2; exit 1; }
+  if [ -f "$BUILD_DIR/ember_wasm.data" ]; then
+    test -s "$DIST_ASSETS/ember_wasm.data" || { echo "ERROR: dist/assets/ember_wasm.data 缺失或为空" >&2; exit 1; }
   fi
   echo "    已同步到 dist/assets/"
 fi

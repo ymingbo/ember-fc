@@ -20,6 +20,7 @@
 #include <cstring>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -33,6 +34,21 @@ constexpr std::uint32_t stateTag(const char (&name)[5]) {
   return static_cast<std::uint32_t>(static_cast<unsigned char>(name[0])) | (static_cast<std::uint32_t>(static_cast<unsigned char>(name[1])) << 8U) |
          (static_cast<std::uint32_t>(static_cast<unsigned char>(name[2])) << 16U) | (static_cast<std::uint32_t>(static_cast<unsigned char>(name[3])) << 24U);
 }
+
+/* 🟢 2026-12-25 第三方审查 P3-13：存档格式版本号。
+ *
+ * 以前整个存档流只有 4 字符段标记，没有版本字段：存档格式一变（比如某段
+ * 元素宽度从 uint32 改成 int64），旧存档在新版本里打开只能靠「段标记不符」
+ * 或「存储区大小不符」发现，报的是「存档损坏」——用户第一反应是文件坏了，
+ * 会去删掉本来还有救的存档。
+ *
+ * 现在：每个机型的 saveState() 开头写 4 字节版本号，loadState() 开头先读它
+ * 并核对；不符抛 ERROR_STATE_VERSION（与 ERROR_STATE_CORRUPT 分开），
+ * 前端可以给出「这是旧版本的存档」这种可执行提示。
+ *
+ * 放在顶层（机型入口）而不是 StateWriter 构造里：StateWriter 被所有硬件部件
+ * 共用（140 处），部件级的流不该带版本号；版本是「整份存档」的属性。 */
+inline constexpr std::uint32_t STATE_FORMAT_VERSION = 1;
 
 /** 状态流的写入端。 */
 class StateWriter {
@@ -151,6 +167,30 @@ class StateReader {
     return value;
   }
 
+  /* 🔴 2026-12-24 第三方审查 P1-9：先校验、后分配。
+     count() 只保证「这个数字不超过上限」，**不保证文件里真有这么多字节**。
+     调用方若直接 resize(count(limit)) 再读，一个几百字节的畸形存档
+     （段标记 + 数量 0x01000000）就能让进程先分配 64MB/128MB，然后才抛 corrupt。
+     这里把顺序固定成唯一写法：先比 remaining()，够了才 resize。
+
+     模板参数 T 只支持 uint32（用 u32() 读）与 int64（用 i64() 读）两种元素类型；
+     其它类型编译期报错，避免悄悄走错读写宽度。 */
+  template <typename T>
+  void fillVector(std::vector<T>& target, std::uint32_t limit) {
+    const std::uint32_t n = count(limit);
+    if (static_cast<std::size_t>(n) > remaining() / sizeof(T)) {
+      throw corrupt("状态里的数据不足以填满这个块");
+    }
+    target.resize(n);   // 到这里才分配 —— 已确认字节够
+    if constexpr (sizeof(T) == 4 && std::is_integral_v<T> && std::is_signed_v<T> == false) {
+      for (T& v : target) v = static_cast<T>(u32());
+    } else if constexpr (sizeof(T) == 8 && std::is_integral_v<T> && std::is_signed_v<T>) {
+      for (T& v : target) v = static_cast<T>(i64());
+    } else {
+      static_assert(sizeof(T) == 0, "fillVector 只支持 uint32 / int64");
+    }
+  }
+
   [[nodiscard]] std::size_t remaining() const { return data_.size() - position_; }
 
   /** 读完后核对没有多余的字节。 */
@@ -171,5 +211,19 @@ class StateReader {
   std::span<const std::uint8_t> data_;
   std::size_t position_{0};
 };
+
+/** 写存档头：版本号。各机型 saveState() 开头调用一次。 */
+inline void writeStateVersion(StateWriter& out) { out.u32(STATE_FORMAT_VERSION); }
+
+/** 读存档头并核对版本号，不符抛 hardware.stateVersion（不是 stateCorrupt）。 */
+inline void readStateVersion(StateReader& in) {
+  const std::uint32_t version = in.u32();
+  if (version != STATE_FORMAT_VERSION) {
+    throw shared::CoreError(
+        ERROR_STATE_VERSION,
+        "存档格式版本不兼容（存档 v" + std::to_string(version) + "，当前支持 v" + std::to_string(STATE_FORMAT_VERSION) +
+            "），请重新存档");
+  }
+}
 
 }  // namespace ember::contracts::hardware

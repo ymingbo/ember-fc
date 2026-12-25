@@ -70,49 +70,13 @@ if(NOT APPLE)
   list(FILTER EMBER_CORE_SOURCES EXCLUDE REGEX "-mac\\.cpp$")
 endif()
 
-# Web 版不编译的桌面端实现。
-#   miniaudio-output     系统音频输出设备，Web 版改用 Web Audio API
-#   disk-tape-store      磁带声音解码，需要 FFmpeg（第三方库里没有 Web 版本）
-#   debug-text-file-writer 往本机文件写调试日志
-#   tcp-socket/websocket 本机 TCP 调试服务与 WebSocket 服务端
-#   thread-pool          线程池，Web 版单线程跑
-#   debug-host/server/session  调试服务
-#   media-manager        软驱/磁带管理，依赖本机文件与后台线程
-#   simulation-runtime   后台模拟线程
-#   audio-capture* / audio-device-list / audio-endpoints / process-loopback-capture
-#                       磁带机声卡采集，Web 版没有本机音频设备
-#   infra/devices/*     设备接入（声卡采集、磁带回放），桌面专有
-#   modules/devices     把上面的设备接入串进模块装配层
-#   core + module-list + modules/*  模块装配层（把这些桌面端实现串起来），Web 版直接用 Machine 层
+# 共同排除清单定义在 ember/core/cmake/ember-core-sources.cmake（P3-9：
+# 原先 Web 与安卓各抄一份 28/27 条清单，容易分叉）。
+# Web 版另外排除 miniaudio-output.cpp —— Web 用 Web Audio API，不用 miniaudio 输出。
+include(${EMBER_CORE}/cmake/ember-core-sources.cmake)
 set(EMBER_WEB_EXCLUDED_SOURCES
-  ${EMBER_CORE}/src/platform/audio/miniaudio-output.cpp
-  ${EMBER_CORE}/src/platform/audio/miniaudio-capture.cpp
-  ${EMBER_CORE}/src/platform/audio/miniaudio-device-id.hpp
-  ${EMBER_CORE}/src/platform/audio/audio-capture-open.cpp
-  ${EMBER_CORE}/src/platform/audio/audio-device-list.cpp
-  ${EMBER_CORE}/src/platform/audio/audio-endpoints.cpp
-  ${EMBER_CORE}/src/platform/audio/process-loopback-capture.cpp
-  ${EMBER_CORE}/src/infra/devices/capture-tape-source.cpp
-  ${EMBER_CORE}/src/infra/devices/platform-audio-device-catalog.cpp
-  ${EMBER_CORE}/src/infra/devices/playback-tape-sink.cpp
-  ${EMBER_CORE}/src/infra/devices/json-attachment-store.cpp
-  ${EMBER_CORE}/src/bootstrap/modules/devices.cpp
-  ${EMBER_CORE}/src/infra/media/disk-tape-store.cpp
-  ${EMBER_CORE}/src/infra/output/debug-text-file-writer.cpp
-  ${EMBER_CORE}/src/platform/network/tcp-socket.cpp
-  ${EMBER_CORE}/src/platform/network/websocket.cpp
-  ${EMBER_CORE}/src/platform/threading/thread-pool.cpp
-  ${EMBER_CORE}/src/infra/debug/debug-host.cpp
-  ${EMBER_CORE}/src/infra/debug/debug-server.cpp
-  ${EMBER_CORE}/src/infra/debug/debug-session.cpp
-  ${EMBER_CORE}/src/logic/media/media-manager.cpp
-  ${EMBER_CORE}/src/logic/runtime/simulation-runtime.cpp
-  ${EMBER_CORE}/src/bootstrap/core.cpp
-  ${EMBER_CORE}/src/bootstrap/module-list.cpp
-  ${EMBER_CORE}/src/bootstrap/modules/output.cpp
-  ${EMBER_CORE}/src/bootstrap/modules/media.cpp
-  ${EMBER_CORE}/src/bootstrap/modules/debug.cpp
-  ${EMBER_CORE}/src/bootstrap/modules/runtime.cpp)
+  ${EMBER_COMMON_EXCLUDED_SOURCES}
+  ${EMBER_WEB_EXTRA_EXCLUDED_SOURCES})
 list(REMOVE_ITEM EMBER_CORE_SOURCES ${EMBER_WEB_EXCLUDED_SOURCES})
 
 add_library(ember_core STATIC ${EMBER_CORE_SOURCES})

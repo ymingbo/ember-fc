@@ -79,6 +79,8 @@ export interface EmberWasmInstance {
 
   // ---- 错误 ----
   getError(): string;
+  /** ember_create 是否成功（false 表示内部句柄为空，所有接口都会返回默认值）。 */
+  created(): boolean;
 
   // ====================================================================
   // 键盘（学习机必备）
@@ -149,6 +151,8 @@ export interface EmberWasmInstance {
     dy: number,
     buttons: number,
     wheel: number,
+    /** 本次是否带有效画面坐标（true → x/y 有意义；false → 只有 dx/dy 位移）。 */
+    hasPointer: boolean,
   ): number;
   /** 当前机型是否支持鼠标 */
   hasMouse(): boolean;

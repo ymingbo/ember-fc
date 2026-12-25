@@ -27,7 +27,18 @@ using nlohmann::json;
 namespace {
 
 constexpr const char* FORMAT_NAME = "ember-movie";
-constexpr int FORMAT_VERSION = 1;
+/* 🔴 2026-12-24 二手审查 P2-13：录像升到 v2。
+ *
+ * v1 的 mouse 记录只存 x/y（绝对坐标），没存 hasPointer —— 回放解码后 hasPointer
+ * 恒为默认 false，裕兴机器走的是 move() 纯位移路径（见 yuxing.cpp applyMouse 的分流），
+ * 于是「录的时候指针在屏幕上能走、放的时候不走」。
+ *
+ * v2 在 mouse 记录里加一个显式字段 hasPointer；解码端 **双读**（v1 老录像照样能放，
+ * 缺字段时按 v1 语义 —— 有坐标就当作带指针，见下），写出端只写 v2（单写）。
+ */
+constexpr int FORMAT_VERSION = 2;
+/** 仍能读的老版本（v1 无 hasPointer 字段）。 */
+constexpr int MIN_SUPPORTED_VERSION = 1;
 
 [[noreturn]] void invalid(const std::string& reason) { throw shared::CoreError(contracts::inspector::ERROR_INVALID_MOVIE, "录像文件不合格：" + reason); }
 
@@ -70,6 +81,7 @@ json encodeEvent(const rt::MovieEvent& event) {
     item["dy"] = mouse->dy;
     item["buttons"] = mouse->buttons;
     item["wheel"] = mouse->wheel;
+    item["hasPointer"] = mouse->hasPointer;   // v2 新增（P2-13）
   } else if (const auto* pad = std::get_if<hw::GamepadInput>(&event.input)) {
     item["kind"] = "gamepad";
     item["index"] = pad->index;
@@ -81,7 +93,7 @@ json encodeEvent(const rt::MovieEvent& event) {
   return item;
 }
 
-rt::MovieEvent decodeEvent(const json& item) {
+rt::MovieEvent decodeEvent(const json& item, int version) {
   if (!item.is_object()) invalid("events 里的每一项都要是对象");
   rt::MovieEvent event;
   if (!item.contains("f") || !item["f"].is_number_unsigned()) invalid("每条记录都要有非负整数 f（帧号）");
@@ -107,6 +119,14 @@ rt::MovieEvent decodeEvent(const json& item) {
     mouse.dy = item.value("dy", 0.0);
     mouse.buttons = static_cast<std::uint8_t>(std::min<std::uint64_t>(item.value("buttons", 0ULL), 255));
     mouse.wheel = item.value("wheel", 0.0);
+    /* v2 起显式存 hasPointer；v1 老录像没这个字段，按 v1 的语义回推：
+       当时前端带坐标的 MOVE/DOWN/UP/WHEEL/LEAVE 都送了 x/y（-1 哨兵表示无坐标），
+       所以「x >= 0 && y >= 0」就是当时 hasPointer 的含义。 */
+    if (item.contains("hasPointer") && item["hasPointer"].is_boolean()) {
+      mouse.hasPointer = item["hasPointer"].get<bool>();
+    } else {
+      mouse.hasPointer = (mouse.x >= 0.0 && mouse.y >= 0.0);
+    }
     event.input = mouse;
   } else if (kind == "gamepad") {
     hw::GamepadInput pad;
@@ -143,13 +163,15 @@ rt::MovieData JsonMovieCodec::decode(std::span<const std::uint8_t> bytes) const 
   const auto format = root.find("format");
   if (format == root.end() || !format->is_string() || format->get<std::string>() != FORMAT_NAME) invalid("不是 Ember 录像文件");
   const auto version = root.find("version");
-  if (version == root.end() || !version->is_number_integer() || version->get<int>() != FORMAT_VERSION) invalid("不认识的版本");
+  if (version == root.end() || !version->is_number_integer()) invalid("缺少版本号");
+  const int fileVersion = version->get<int>();
+  if (fileVersion < MIN_SUPPORTED_VERSION || fileVersion > FORMAT_VERSION) invalid("不认识的版本");
   if (!root.contains("frames") || !root["frames"].is_number_unsigned() || !root.contains("events") || !root["events"].is_array()) invalid("要有非负整数 frames 与数组 events");
   rt::MovieData movie;
   movie.frames = root["frames"].get<std::uint64_t>();
   if (root["events"].size() > rt::MOVIE_MAX_EVENTS) invalid("记录数超过上限");
   try {
-    for (const json& item : root["events"]) movie.events.push_back(decodeEvent(item));
+    for (const json& item : root["events"]) movie.events.push_back(decodeEvent(item, fileVersion));
   } catch (const json::exception&) {
     invalid("记录里有类型不对的字段");
   }

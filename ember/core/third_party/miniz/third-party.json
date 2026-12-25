@@ -8,5 +8,7 @@
   "license": "MIT",
   "licenseFile": "LICENSE",
   "homepage": "https://github.com/richgel999/miniz",
-  "usage": "读取插件包（zip）、编码打印机输出的 PNG"
+  "usage": "读取插件包（zip）、编码打印机输出的 PNG",
+  "derivation": "源码随附在 third_party/miniz（miniz.c、miniz.h）；用于读取插件包（zip）与编码打印机输出的 PNG。",
+  "license-compat": "MIT：保留版权声明与许可文本即可。"
 }

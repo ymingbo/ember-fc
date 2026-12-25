@@ -182,6 +182,7 @@ constexpr std::string_view APPLE2E_STATE_MACHINE = "apple2e";
 std::vector<std::uint8_t> Apple2eMachine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("A2EM"));
   out.text(std::string(APPLE2E_STATE_MACHINE));
   out.i64(scheduler_.now());
@@ -206,6 +207,7 @@ std::vector<std::uint8_t> Apple2eMachine::saveState() const {
 
 void Apple2eMachine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("A2EM"));
   if (in.text() != APPLE2E_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是苹果 IIe 的存档");
   const hw::MasterTime now = in.i64();

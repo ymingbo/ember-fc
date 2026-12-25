@@ -25,7 +25,7 @@ if ! command -v emcmake >/dev/null 2>&1; then
 fi
 if ! command -v emcmake >/dev/null 2>&1; then
   echo "错误：找不到 emcmake，且无法通过 env.sh 加载。" >&2
-  echo "请检查 /app/working/tools/emsdk-gitcode 是否存在。" >&2
+  echo "请检查 EMBER_EMSDK 环境变量，或 /app/working/tools/emsdk-gitcode 是否存在。" >&2
   exit 1
 fi
 

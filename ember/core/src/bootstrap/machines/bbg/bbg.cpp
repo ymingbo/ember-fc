@@ -227,6 +227,7 @@ constexpr std::string_view BBG_STATE_MACHINE = "bbg";
 std::vector<std::uint8_t> BbgMachine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("BBGM"));
   out.text(std::string(BBG_STATE_MACHINE));
   out.text(board_.variant().id);
@@ -257,6 +258,7 @@ std::vector<std::uint8_t> BbgMachine::saveState() const {
 
 void BbgMachine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("BBGM"));
   if (in.text() != BBG_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是步步高的存档");
   if (in.text() != board_.variant().id) throw hw::StateReader::corrupt("步步高的机型与存档不同");

@@ -58,8 +58,8 @@ class Speaker1Bit {
 
   void loadState(contracts::hardware::StateReader& in) {
     in.section(contracts::hardware::stateTag("SPK1"));
-    toggles_.resize(in.count(1U << 24U));
-    for (contracts::hardware::MasterTime& when : toggles_) when = in.i64();
+    /* 🔴 2026-12-24 第三方审查 P1-9：同上，先校验后分配（原来先 resize 128MB 再读）。 */
+    in.fillVector(toggles_, 1U << 24U);
     position_ = in.f64();
     high_ = in.boolean();
   }

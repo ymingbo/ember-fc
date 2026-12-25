@@ -356,6 +356,7 @@ constexpr std::string_view SB2000_STATE_MACHINE = "sb2000";
 std::vector<std::uint8_t> Sb2000Machine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("SB2M"));
   out.text(std::string(SB2000_STATE_MACHINE));
   out.boolean(fcMode_);
@@ -404,6 +405,7 @@ std::vector<std::uint8_t> Sb2000Machine::saveState() const {
 
 void Sb2000Machine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("SB2M"));
   if (in.text() != SB2000_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是小霸王 SB2000 的存档");
   const bool fcMode = in.boolean();

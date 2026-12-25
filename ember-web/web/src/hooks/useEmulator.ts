@@ -19,14 +19,14 @@ import { parseModemEndpoint, YuxingLocalModem, DISK_BYTES, type DiskOffer, type 
    100 毫秒对应的视觉变化不到一个像素，却能把每帧一次渲染降到每秒约 10 次。 */
 const TAPE_POSITION_STEP_MS = 100;
 
-/* 打印头位移的量化粒度（像素）。见主循环里 printerHeadOffset 的用法。 */
-const PRINT_HEAD_STEP_PX = 10;
 /* 走纸推进速度（屏幕像素/秒）与回绕周期。
    核心的 ember_printer_head_offset 是「恒返回 0」的兼容桩（见 ember_web_api.cpp），
-   拿不到真值，所以改用时间推进造出走纸观感 —— 与安卓版 PrinterPanel 的
-   LaunchedEffect 同一套比例：0.07 屏幕像素/核心像素、回绕 70 像素（2 个纸面高）。
-   参考安卓 PeripheralPanels.kt 的注释：Web 版同样拿不到真值，两端表现一致地静止；
-   安卓这边按先生要求做了时间推进，现在 Web 版也补上。 */
+   拿不到真值，所以改用时间推进造出观感 —— 与安卓版 PrinterPanel 的 LaunchedEffect
+   同一套：安卓每 20ms 加 0.28px（= 14 px/s），回绕 70px（2 个纸面高）。
+   🔴 2026-12-25 先生：Web 端「一顿一顿的」，安卓「流畅丝滑」—— 原因是本文件的走纸
+   推进原来被塞在 500ms 的 FPS 分支里（每 500ms 才推一次），并且对位移做了 10px 量化；
+   现在改成每帧推进（≈16.7ms，安卓是 20ms）且不再量化，位移语义即「屏幕像素」，
+   与安卓的 headTravel 完全一致。 */
 const PAPER_TRAVEL_PX_PER_SEC = 14;
 const PAPER_TRAVEL_WRAP_PX = 70;
 /* 写盘快进的单次 rAF 时间预算（毫秒）：留出渲染余量，预算内能跑几帧跑几帧。 */
@@ -149,6 +149,12 @@ export function useEmulator() {
   const audioRingRef = useRef<AudioRing | null>(null);
   const audioBufferRef = useRef<Float32Array | null>(null);
   const audioBufferAddrRef = useRef<number>(0);
+  /* 🔴 2026-12-24 第三方审查 P2-12：记录 wasm 音频缓冲是按哪个采样率分配的。
+     以前只在首次创建时 allocBuffer，之后切机型复用同一个 wasm 实例 ——
+     Float32Array 跟着新采样率变长、wasm 堆里那块却还是旧大小，
+     getAudioSamples(addr, tmp.length) 会把 tmp.length 当上限传进去造成写穿。
+     虽然当前所有机型都是 48000Hz 所以不触发，但将来加一个 44100 机型立刻变堆越界写。 */
+  const audioBufferRateRef = useRef<number>(0);
   const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
   const mechanical = useRef<PeripheralSound | null>(null);
@@ -296,6 +302,8 @@ export function useEmulator() {
   const [tapeExporting, setTapeExporting] = useState(false);
   const tapeExportingRef = useRef(false);
   const [tapeError, setTapeError] = useState('');
+  /** 最近一次软盘操作被拒绝的原因（例如镜像超过 3 MB 上限被拒）；空串表示无错误。 */
+  const [floppyError, setFloppyError] = useState('');
   const tapeRevision = useRef(0);
 
   const refreshTape = useCallback((instance: EmberWasmInstance) => {
@@ -554,6 +562,40 @@ export function useEmulator() {
       }
     }
 
+    /* 走纸推进：每帧一次（安卓版是 LaunchedEffect 里 delay(20L) 加 0.28px，
+       等价 14px/s、回绕 70px）。放在 500ms 分支之外 —— 原来塞在分支里导致
+       每半秒才动一下，看起来一顿一顿的。位移不再做 10px 量化。
+
+       🔴 2026-12-25 走纸判据 = 有墨 && 还没停在撕纸位（hasContent && !saved）。
+       只用 hasContent 是不够的：核心 pageHasContent() = pageOpen_ && hasInk_，
+       而打印结束时「空闲超时」走的 showAtTearOff() 只把 previewed_=true、dirty_=false，
+       不清 hasInk_ 也不关页 —— hasContent 会一直是 true，走纸停不下来。
+       哪些 ROM 打完会发 FF（0x0C）换页、把页关掉（hasContent → 0）：
+       裕兴 WPS97II、步步高 WPS 会发，正常启停；裕兴老版 WPS、小霸王 WPS 不发，
+       只靠超时停在撕纸位 → hasContent 恒 true → 走纸就一直转（先生实测的差异）。
+       pageSaved() = hasContent && previewed_ && !dirty_ 正好是「已停在撕纸位、
+       其后没有新内容」：超时一停 saved 立刻为 true → 走纸停；
+       再收到数据打点 dot() 会把 dirty_ 置回 true → saved 回落 false → 走纸恢复。
+       这样发 FF 的和不发 FF 的 ROM 都能正确启停。 */
+    if (instance.hasPrinter()) {
+      const printerModel = instance.printerGetModel();
+      const hasContent = instance.printerPageHasContent();
+      const saved = hasContent ? instance.printerPageSaved() : false;
+      const feeding = printerModel !== 0 && hasContent && !saved;
+      if (!feeding) {
+        paperTravelRef.current = 0;
+        paperTravelClockRef.current = 0;
+      } else {
+        const t = performance.now();
+        const elapsed = paperTravelClockRef.current ? t - paperTravelClockRef.current : 0;
+        paperTravelClockRef.current = t;
+        paperTravelRef.current =
+          (paperTravelRef.current + (elapsed / 1000) * PAPER_TRAVEL_PX_PER_SEC) % PAPER_TRAVEL_WRAP_PX;
+      }
+      const headOffset = feeding ? paperTravelRef.current : 0;
+      setState((s) => (s.paperHeadOffset === headOffset ? s : { ...s, paperHeadOffset: headOffset }));
+    }
+
     // FPS 计算
     const fps = fpsCounterRef.current;
     fps.frames++;
@@ -588,35 +630,16 @@ export function useEmulator() {
       }
 
       refreshPrinterOutput(instance);
-      /* 当前页状态也每帧同步：「退纸」按钮的可用态、撕纸位置提示都跟着它，
-         只在换 ROM 时读一次会让界面停在旧状态。变化时才写 state，避免每帧重渲染。 */
+      /* 当前页状态每 500ms 同步：「退纸」按钮的可用态、撕纸位置提示都跟着它，
+         只在换 ROM 时读一次会让界面停在旧状态。变化时才写 state，避免无谓重渲染。
+         （走纸推进已挪到上面的每帧路径，这里不再碰 paperHeadOffset。） */
       if (instance.hasPrinter()) {
         const hasContent = instance.printerPageHasContent();
         const saved = instance.printerPageSaved();
-        /* 走纸距离用时间推进，不用核心的 printerHeadOffset —— 那个接口是
-           恒返回 0 的兼容桩（ember_web_api.cpp: ember_printer_head_offset），
-           拿它当位移会让进纸器一动不动（安卓版 v122 修的是同一个问题）。
-           纸上有内容时按 PAPER_TRAVEL_PX_PER_SEC 推进，无内容时归零。
-           量化到 10 像素（约一行）：纸上的孔位周期是 6 像素，
-           10 像素的跳变肉眼看不出来，却能把每帧一次渲染降到每秒几次。 */
-        const now = performance.now();
-        if (!hasContent) {
-          paperTravelRef.current = 0;
-        } else {
-          const elapsed = paperTravelClockRef.current ? now - paperTravelClockRef.current : 0;
-          paperTravelClockRef.current = now;
-          paperTravelRef.current =
-            (paperTravelRef.current + (elapsed / 1000) * PAPER_TRAVEL_PX_PER_SEC) % PAPER_TRAVEL_WRAP_PX;
-        }
-        const headOffset = hasContent
-          ? Math.round(paperTravelRef.current / PRINT_HEAD_STEP_PX) * PRINT_HEAD_STEP_PX
-          : 0;
         setState((s) => (
-          s.printerPageHasContent === hasContent &&
-          s.printerPageSaved === saved &&
-          s.paperHeadOffset === headOffset
+          s.printerPageHasContent === hasContent && s.printerPageSaved === saved
             ? s
-            : { ...s, printerPageHasContent: hasContent, printerPageSaved: saved, paperHeadOffset: headOffset }
+            : { ...s, printerPageHasContent: hasContent, printerPageSaved: saved }
         ));
       }
 
@@ -690,6 +713,13 @@ export function useEmulator() {
       }
 
       const instance = instanceRef.current;
+      /* P1-5：ember_create 失败时返回 nullptr，EmberWasm 对象本身还在但内部句柄为空。
+         不在这里拦住的话，后面 allocBuffer/getFps 全返回 0，最后报个莫名其妙的错。 */
+      if (!instance || !instance.created()) {
+        const err = instance && typeof instance.getError === 'function' ? instance.getError() : '';
+        setState((s) => ({ ...s, status: 'error', error: err || 'Failed to create emulator' }));
+        return false;
+      }
 
       // 把 ROM 数据拷贝到 wasm 内存
       const romAddr = instance.allocBuffer(romData.length);
@@ -715,9 +745,14 @@ export function useEmulator() {
       const sampleRate = instance.getAudioSampleRate();
       if (sampleRate > 0) {
         initAudio(sampleRate);
-        // 分配 wasm 音频缓冲（1 秒采样）
+        // 分配 wasm 音频缓冲（1 秒采样）；采样率变了就释放重建（P2-12）
+        if (audioBufferAddrRef.current !== 0 && audioBufferRateRef.current !== sampleRate) {
+          instance.freeBuffer(audioBufferAddrRef.current);
+          audioBufferAddrRef.current = 0;
+        }
         if (audioBufferAddrRef.current === 0) {
           audioBufferAddrRef.current = instance.allocBuffer(sampleRate * 4); // float = 4 bytes
+          audioBufferRateRef.current = sampleRate;
         }
         audioBufferRef.current = new Float32Array(sampleRate);
       }
@@ -969,10 +1004,13 @@ export function useEmulator() {
     dy: number,
     buttons: number,
     wheel: number,
+    hasPointer = true,
   ): boolean => {
     const instance = instanceRef.current;
     if (!instance || !instance.hasMouse()) return false;
-    const rc = instance.sendMouse(kind, x, y, dx, dy, buttons, wheel);
+    /* P3-11：hasPointer 由前端显式给（它才知道有没有 Pointer Lock），
+       不让 C API 再按 x/y 的反推一遍。 */
+    const rc = instance.sendMouse(kind, x, y, dx, dy, buttons, wheel, hasPointer);
     return rc === 0;
   }, []);
 
@@ -996,7 +1034,13 @@ export function useEmulator() {
       const result = instance.floppyInsert(index, addr, data.length, writeProtected, name);
       instance.freeBuffer(addr);
 
-      if (result !== 0) return false;
+      if (result !== 0) {
+        /* P2-2：核心把拒绝原因写在 lastError（如「软盘镜像 过大：N 字节，上限 3145728 字节」），
+           经 getError() 取出来交给界面显示，别让用户只听到「deny」音却不知道原因。 */
+        setFloppyError(instance.getError() || '无法插入软盘');
+        return false;
+      }
+      setFloppyError('');
 
       mechanical.current?.play('insert');
       const newStates = [...floppyStatesRef.current];
@@ -1591,6 +1635,7 @@ export function useEmulator() {
     sendMouse,
     // 软驱
     floppyStates,
+    floppyError,
     floppyMotorRef,
     floppyInsert,
     builtinFloppies,

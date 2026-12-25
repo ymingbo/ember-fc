@@ -80,7 +80,12 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    /* 🔴 2026-12-24 第三方审查 P2-1：默认不再生成 sourcemap。
+       dist 一发布，别人用开发者工具就能还原完整 TS 源码与注释
+       （注释里有内部路径、实测数据、设备型号等），发布包也显著变大。
+       需要排查时用 EMBER_SOURCEMAP=1 临时打开。
+       若要保留线上排查能力，可改 'hidden' 并且只把 map 上传监控、不随包发布。 */
+    sourcemap: process.env.EMBER_SOURCEMAP === '1',
     rollupOptions: {
       output: {
         manualChunks: {

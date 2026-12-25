@@ -9,5 +9,7 @@
   "license": "Public Domain",
   "licenseFile": "LICENSE",
   "homepage": "https://github.com/dhepper/font8x8",
-  "usage": "学习机打印适配（文本转位图）的字模数据，已转成源码里的数组"
+  "usage": "学习机打印适配（文本转位图）的字模数据，已转成源码里的数组",
+  "derivation": "8x8 点阵字模数据，已转成仓库内源码数组（无独立源码目录）；原始项目为 dhepper/font8x8（Public Domain）。",
+  "license-compat": "Public Domain：无附加分发义务。"
 }

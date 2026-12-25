@@ -240,6 +240,7 @@ constexpr std::string_view BUNG_STATE_MACHINE = "bung";
 std::vector<std::uint8_t> BungMachine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("BNGM"));
   out.text(std::string(BUNG_STATE_MACHINE));
   out.boolean(ntsc_);
@@ -271,6 +272,7 @@ std::vector<std::uint8_t> BungMachine::saveState() const {
 
 void BungMachine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("BNGM"));
   if (in.text() != BUNG_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是邦谷的存档");
   const bool ntsc = in.boolean();

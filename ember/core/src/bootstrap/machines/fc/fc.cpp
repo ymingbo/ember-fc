@@ -298,6 +298,7 @@ constexpr std::string_view FC_STATE_MACHINE = "fc";
 std::vector<std::uint8_t> FcMachine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("FCMC"));
   out.text(std::string(FC_STATE_MACHINE));
   out.f64(masterClockHz_);
@@ -331,6 +332,7 @@ std::vector<std::uint8_t> FcMachine::saveState() const {
 
 void FcMachine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("FCMC"));
   if (in.text() != FC_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是经典 FC 的存档");
   /* 制式与键盘接入由装配决定，必须与存档时一致；这些检查在改动任何状态之前。 */

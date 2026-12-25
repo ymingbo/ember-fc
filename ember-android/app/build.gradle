@@ -1,27 +1,55 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
+/* 🔴 2026-12-24 第三方审核 P1-8：发布配置（先生拍板：改用 release 变体、签名用
+ *   keystore.properties、**接受混淆**）。
+ *
+ * 签名信息从不入库：
+ *   ember-android/keystore.properties  （已加入 .gitignore）
+ *     storeFile=../keystore/ember-release.jks   （路径相对本文件所在 app/）
+ *     storePassword=***
+ *     keyAlias=ember
+ *     keyPassword=***
+ * 没这个文件（比如 CI 或别人 clone 下来）→ 回落到 debug 签名，仍然能构建，
+ * 不会因为缺密钥而整条链断掉。
+ */
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
 android {
     namespace 'com.ymingbo.ember'
     compileSdk 34
     // 与地基验证一致（NDK 29）；不同 NDK 版本的系统头宏定义有差异。
     ndkVersion '29.0.14206865'
 
+    signingConfigs {
+        release {
+            if (keystorePropsFile.exists()) {
+                // storeFile 的路径相对 app/（keystore.properties 就放在工程根、习惯上写相对 app 的路径）
+                storeFile file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
     defaultConfig {
         applicationId 'com.ymingbo.ember'
         minSdk 24
         targetSdk 34
         // versionCode 独立递增，保证可覆盖安装旧安卓版。
-        versionCode 157
-        versionName '1.5.2'
+        versionCode 182
+        versionName '1.5.3'
         // 关于弹窗显示的版本号。与 versionName 同源，改版本号只需改上面两行。
-        buildConfigField 'String', 'APP_VERSION', '"1.5.2"'
-        /* 正式发布标志 —— 与 Web 版 `__EMBER_RELEASE__` 同一口径（2026-12-23 先生）。
-         * 正式发布构建：EMBER_RELEASE=1 ./gradlew assembleDebug（打包脚本 --release 时设）。
-         * 有它时关于框只显示正式版本号（1.5.2）；否则显示测试版 1.5.2-test-v{versionCode}。
-         * 不能拿 BUILD_TYPE == debug 判 —— 发布的 APK 就是 debug 变体编的
-         * （debug 变体保留了调试符号、C++ 也按 -O3 编）。 */
-        buildConfigField 'String', 'BUILD_RELEASE', "\"${System.getenv('EMBER_RELEASE') == '1' ? '1' : '0'}\""
+        buildConfigField 'String', 'APP_VERSION', '"1.5.3"'
+        /* 正式发布标志（BUILD_RELEASE）—— P1-8 后改为按变体注入，见 buildTypes：
+         *   release 变体 → "1"（正式版，关于框只显示 1.5.2）
+         *   debug 变体   → "0"（测试版，关于框显示 1.5.2-test-v{versionCode}）
+         * 不再依赖 EMBER_RELEASE 环境变量（那套是「用 debug 变体编正式包」时代的事）。 */
         // 阶段 1 先编 arm64-v8a（主流真机）；需要模拟器/老设备时再加 x86_64、armeabi-v7a。
         ndk {
             abiFilters 'arm64-v8a'
@@ -42,8 +70,20 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            /* P1-8（2026-12-24 先生拍板：改用 release 变体 + 接受混淆）：
+             * 开启 R8 混淆 + 资源收缩。规则在 app/proguard-rules.pro（JNI/反射/运行时名字全部保住）。 */
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            /* 有 keystore.properties 就用它签；没有则回落 debug 签名（仍可构建，
+               但产物不是正式签名的包 —— 打包脚本会提示）。 */
+            signingConfig keystorePropsFile.exists()
+                ? signingConfigs.release
+                : signingConfigs.debug
+            /* 正式版标志：release 变体默认就是正式包。
+             * 但测试包也用 release 变体构建（混淆后的同一环境才能测出问题），
+             * 那时需要让它显示测试版号 —— 用环境变量 EMBER_TEST=1 关掉正式标志。 */
+            buildConfigField 'String', 'BUILD_RELEASE', "\"${System.getenv('EMBER_TEST') == '1' ? '0' : '1'}\"" 
         }
         /**
          * 调试包也按 Release 优化 C++ 核心（2026-12-18）。
@@ -55,6 +95,8 @@ android {
          * 这里显式把调试变体的 C 优化旗标覆盖成 -O3，同时保留符号（-g）方便看栈。
          */
         debug {
+            /* 测试版标志：关于框显示 1.5.2-test-v{versionCode}。 */
+            buildConfigField 'String', 'BUILD_RELEASE', '"0"'
             // 给 CMake 传 Release 的优化级别，但 Debug 变体仍保留调试符号与可调试标记。
             externalNativeBuild {
                 cmake {

@@ -8,5 +8,7 @@
   "license": "GPL-3.0",
   "licenseFile": "LICENSE",
   "homepage": "https://github.com/nesdev-org/MesenCE",
-  "usage": "官方 mapper 插件（plugins/）与 MMC2、MMC3 电路的寄存器逻辑、扩展声音与时序，是对照该项目的 FC mapper 实现重新编写的；本目录只放许可全文，不含该项目的源码"
+  "usage": "官方 mapper 插件（plugins/）与 MMC2、MMC3 电路的寄存器逻辑、扩展声音与时序，参照该项目的 FC mapper 实现；本目录只放许可全文，不含该项目的源码",
+  "derivation": "未随附对方源码（本目录只有 LICENSE 与声明）。ember 侧实现文件：core/src/logic/hardware/mapper-chips/mmc2/mmc2.{cpp,hpp}（文件头作者 sungbin，日期 2026-11-18）与 mmc3/mmc3.{cpp,hpp}（日期 2026-11-16）；另有官方 mapper 插件（plugins/）。实现参考了该项目的 FC mapper 行为（寄存器与时序），来源为该项目公开源码与文档；该事实是否构成衍生，需法务判断。",
+  "license-compat": "GPL-3.0：若被认定衍生，整个 ember 二进制须按 GPL-3.0 分发。GPL-2.0 与 GPL-3.0 的混用按「以 GPL-3.0 为整体分发口径」处理（见 NOTICE 第 5 节）。"
 }

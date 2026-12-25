@@ -100,9 +100,19 @@ class EmberWasm {
   int getAudioSampleRate() const { return emu_ ? ember_get_audio_sample_rate(emu_) : 0; }
   double getFps() const { return emu_ ? ember_get_fps(emu_) : 0.0; }
 
+  // ---- 创建状态（P1-5）----
+  /* ember_create 返回 nullptr 时 EmberWasm 对象仍存在但内部句柄为空。
+     提供显式探针，调用方不必靠猜某个返回值的特殊值来判断创建成败。 */
+  bool created() const { return emu_ != nullptr; }
+
   // ---- 错误 ----
   std::string getError() const {
-    if (!emu_) return "No emulator instance";
+    /* P1-5：emu_ 为空可能是「创建失败」而不是「还没创建」——
+       此时读创建阶段留下的错误文案，别只丢一句 No emulator instance。 */
+    if (!emu_) {
+      const char* createErr = ember_get_create_error();
+      return createErr ? std::string(createErr) : std::string("No emulator instance");
+    }
     const char* err = ember_get_error(emu_);
     return err ? std::string(err) : std::string();
   }
@@ -148,9 +158,9 @@ class EmberWasm {
   // 鼠标
   // ====================================================================
   int sendMouse(int kind, double x, double y, double dx, double dy,
-                uint8_t buttons, double wheel) {
+                uint8_t buttons, double wheel, bool hasPointer) {
     if (!emu_) return -1;
-    return ember_send_mouse(emu_, kind, x, y, dx, dy, buttons, wheel);
+    return ember_send_mouse_ex(emu_, kind, x, y, dx, dy, buttons, wheel, hasPointer ? 1 : 0);
   }
   bool hasYuxingModem() const { return ember_has_yuxing_modem(emu_) != 0; }
   void modemEnable(bool enabled) { ember_modem_enable(emu_, enabled); }
@@ -293,9 +303,9 @@ class EmberWasm {
     lastStateSize = size;
     return data ? static_cast<WasmAddress>(reinterpret_cast<uintptr_t>(data)) : 0;
   }
-  /* 释放 saveState 分配的那块内存。 */
+  /* 释放 saveState 分配的那块内存。走 ember_free（与 ember_save_state 的 malloc 配对）。 */
   void freeState(WasmAddress address) {
-    if (address != 0) delete[] reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(address));
+    if (address != 0) ember_free(reinterpret_cast<void*>(static_cast<uintptr_t>(address)));
   }
   /* 读档：把存档字节块恢复到主机。主机与卡带必须与存档时是同一种，
      对不上时返回 false（核心抛 hardware.stateCorrupt）。 */
@@ -354,6 +364,7 @@ EMSCRIPTEN_BINDINGS(ember_wasm) {
       .function("getFps", &EmberWasm::getFps)
       // 错误
       .function("getError", &EmberWasm::getError)
+      .function("created", &EmberWasm::created)
       // 键盘
       .function("sendKey", &EmberWasm::sendKey)
       .function("hasKeyboard", &EmberWasm::hasKeyboard)

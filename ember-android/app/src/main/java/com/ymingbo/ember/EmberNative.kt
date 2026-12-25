@@ -18,6 +18,9 @@ object EmberNative {
     external fun nativeDestroy(handle: Long)
     external fun nativeGetError(handle: Long): String
 
+    /** 创建阶段的失败原因（nativeCreate 返回 0 句柄时读它；成功时返回空串）。 */
+    external fun nativeCreateError(): String
+
     // 机器
     external fun nativeLoadRomAsMachine(handle: Long, rom: ByteArray, machine: String): Int
 
@@ -63,10 +66,12 @@ object EmberNative {
 
     /**
      * [kind]：0 移动 1 按下 2 抬起 3 滚轮 4 离开。
-     * 未捕获时 x/y 是绝对坐标；捕获时 x/y 传 -1 并用 dx/dy 位移。
+     * [hasPointer]：本次是否带有效画面坐标（P3-11：显式传，不再由 C API 按 x/y 反推）。
+     * 未捕获时 x/y 是绝对坐标且 hasPointer=true；纯位移时 x/y 传 -1 且 hasPointer=false。
      */
     external fun nativeSendMouse(
         handle: Long, kind: Int, x: Int, y: Int, dx: Int, dy: Int, buttons: Int, wheel: Int,
+        hasPointer: Int,
     ): Int
 
     /**

@@ -61,6 +61,22 @@ class EglCore {
      *   ① 传 null 只问「有几个候选」  ② 按数量分配数组全取回来
      * 然后逐个**精确比对**位深，相等才采用。
      */
+    /* 🔴 2026-12-24 二手审查 P3-3：失败路径统一收口。
+     *
+     * 原来 initContext 在 eglInitialize 成功之后有多处 return false
+     * （无匹配 config / 第二步失败 / 无可配 window 的 config / eglCreateContext 失败），
+     * 都没 eglTerminate(display) —— 调用方重建一个新的 EglCore 重试时，每轮泄漏
+     * 一个已初始化的 EGLDisplay 引用。
+     *
+     * 现在统一走 fail(msg)：置 lastError、打日志、调 release() 把 display 收掉，再返 false。
+     * 注意 eglGetDisplay 失败那一处 display 是 EGL_NO_DISPLAY，release() 对它无害。 */
+    private fun fail(message: String): Boolean {
+        Log.e(TAG, message)
+        lastError = message
+        release()
+        return false
+    }
+
     fun initContext(surfaceFormat: Int = 0): Boolean {
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         if (display == EGL14.EGL_NO_DISPLAY) {
@@ -71,7 +87,7 @@ class EglCore {
         if (!EGL14.eglInitialize(display, version, 0, version, 1)) {
             Log.e(TAG, "eglInitialize 失败")
             display = EGL14.EGL_NO_DISPLAY
-            return false
+            return false   // 还没初始化成功，没有可 terminate 的东西
         }
 
         /* 🔴 按 Surface 的实际格式决定要什么位深。
@@ -88,113 +104,153 @@ class EglCore {
          *
          * ALPHA 一律给 0（官方默认值）：Surface 侧不需要 alpha，
          * 要 alpha 反而是我们自己发明的额外限制，会把合格候选筛掉。 */
-        val (wantR, wantG, wantB) = when (surfaceFormat) {
-            android.graphics.PixelFormat.RGB_565 -> Triple(5, 6, 5)
-            android.graphics.PixelFormat.RGBA_8888,
-            android.graphics.PixelFormat.RGBX_8888,
-            android.graphics.PixelFormat.RGB_888,
-            -> Triple(8, 8, 8)
-            else -> Triple(8, 8, 8)   // 未知 → 官方默认
-        }
-        Log.i(
-            TAG,
-            "initContext: surfaceFormat=$surfaceFormat → 请求 RGB=$wantR/$wantG/$wantB alpha=0",
-        )
-        val spec = intArrayOf(
-            EGL14.EGL_RED_SIZE, wantR,
-            EGL14.EGL_GREEN_SIZE, wantG,
-            EGL14.EGL_BLUE_SIZE, wantB,
-            EGL14.EGL_ALPHA_SIZE, 0,
-            EGL14.EGL_DEPTH_SIZE, 0,
-            EGL14.EGL_STENCIL_SIZE, 0,
-            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-            EGL14.EGL_NONE,
-        )
-
-        // ① 只问数量
-        val numArr = IntArray(1)
-        if (!EGL14.eglChooseConfig(display, spec, 0, null, 0, 0, numArr, 0) || numArr[0] <= 0) {
-            Log.e(TAG, "eglChooseConfig 第一步失败 / 没有匹配 config")
-            lastError = "无匹配 EGLConfig"
-            return false
-        }
-        val total = numArr[0]
-
-        // ② 全取回来
-        val all = arrayOfNulls<EGLConfig>(total)
-        if (!EGL14.eglChooseConfig(display, spec, 0, all, 0, total, numArr, 0)) {
-            Log.e(TAG, "eglChooseConfig 第二步失败")
-            lastError = "eglChooseConfig 第二步失败"
-            return false
-        }
-        Log.i(TAG, "候选 config 共 $total 个")
-
-        /* ③ 逐个核对：与官方 ComponentSizeChooser.chooseConfig 一致。
+        /* 🔴 2026-12-24 三改：**先按 8888 要，失败再退回 565，最后兜底任意 ES2**。
          *
-         * 官方只比 RGBA 与 depth/stencil（要求「至少」），这里再额外要求
-         * 支持 WINDOW_BIT —— 我们是要往 SurfaceView 上画，不支持 window 的
-         * config 拿去 eglCreateWindowSurface 必然失败，提前筛掉能少走弯路。 */
+         * 先生实测报错：「3D 失败: 无可用的 EGLConfig（目标 RGB=5/6/5）」。
+         * 也就是说这台设备的 Surface 被报成 RGB_565（fmt=4），而我们照着
+         * 「至少 5/6/5」去 eglChooseConfig，结果**一个候选都没有** ——
+         * 说明这台设备根本没有 565 的 config 可给（只有 8888 的）。
+         *
+         * 按 EGL 规范「8≥5」本该能匹配上，但个别驱动的 eglChooseConfig
+         * 对位深是精确比较的（或 ES2 bit 的组合限制），于是返回 0。
+         * 所以不能单点押注：**给出候选序列，逐个尝试**。
+         *   · 第一优先：始终先要 8/8/8（EGL 最通用，绝大多数 EGLConfig 都是它）；
+         *   · 其次：Surface 真报 565 且 8888 不行 → 试 5/6/5；
+         *   · 最后兜底：只要求 ES2 + 能上 window，位深随它给。
+         * 只要 pick 到 config 就往下走（真正的兼容性由 eglCreateWindowSurface 裁决：
+         * config 与 Surface 格式不合，那一步会报 3003 并重试）。 */
+        /* 候选位深序列：先 8888（EGL 最通用），再 565（Surface 真报 565 时），
+         * 最后兜底「只要 ES2 + window」。 */
+        val wantList: List<Triple<Int, Int, Int>> = listOf(
+            Triple(8, 8, 8),
+            Triple(5, 6, 5),
+        )
+
         var picked: EGLConfig? = null
-        for (c in all) {
-            if (c == null) continue
-            val r = attrOf(c, EGL14.EGL_RED_SIZE)
-            val g = attrOf(c, EGL14.EGL_GREEN_SIZE)
-            val b = attrOf(c, EGL14.EGL_BLUE_SIZE)
-            val a = attrOf(c, EGL14.EGL_ALPHA_SIZE)
-            val d = attrOf(c, EGL14.EGL_DEPTH_SIZE)
-            val s = attrOf(c, EGL14.EGL_STENCIL_SIZE)
-            val st = attrOf(c, EGL14.EGL_SURFACE_TYPE)
-            val vid = attrOf(c, EGL14.EGL_NATIVE_VISUAL_ID)
-            val hasWindow = (st and EGL14.EGL_WINDOW_BIT) != 0
+
+        for ((wantR, wantG, wantB) in wantList) {
             Log.i(
                 TAG,
-                "候选 RGBA=$r/$g/$b/$a depth=$d stencil=$s window=$hasWindow vid=$vid",
+                "initContext: surfaceFormat=$surfaceFormat → 尝试 RGB=$wantR/$wantG/$wantB alpha=0",
             )
-            if (r == wantR && g == wantG && b == wantB && a == 0 &&
-                d >= 0 && s >= 0 && hasWindow
-            ) {
-                picked = c
-                Log.i(TAG, "选中 config：RGBA=$r/$g/$b/$a vid=$vid（与 Surface 格式一致）")
-                break
+            val spec = intArrayOf(
+                EGL14.EGL_RED_SIZE, wantR,
+                EGL14.EGL_GREEN_SIZE, wantG,
+                EGL14.EGL_BLUE_SIZE, wantB,
+                EGL14.EGL_ALPHA_SIZE, 0,
+                EGL14.EGL_DEPTH_SIZE, 0,
+                EGL14.EGL_STENCIL_SIZE, 0,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_NONE,
+            )
+
+            val numArr = IntArray(1)
+            val okCount = EGL14.eglChooseConfig(display, spec, 0, null, 0, 0, numArr, 0)
+            if (!okCount || numArr[0] <= 0) {
+                Log.w(TAG, "eglChooseConfig 无候选（RGB=$wantR/$wantG/$wantB ok=$okCount n=${numArr[0]}）")
+                continue
             }
-        }
-        if (picked == null) {
-            /* 精确匹配没找到 → 退一步：只要 RGB 位深对得上、支持 window 就用。
-             *
-             * 官方默认 alpha=0，但个别驱动只给带 alpha 的 config。
-             * 这时 RGB 对得上就能配 window —— 多出来的 alpha 通道不影响显示
-             * （opaque Surface 会忽略它）。 */
-            Log.w(TAG, "没有精确匹配（alpha=0）的 config，退一步放宽 alpha 要求")
+            val total = numArr[0]
+            val want = minOf(total, MAX_CONFIGS)
+            val all = arrayOfNulls<EGLConfig>(want)
+            if (!EGL14.eglChooseConfig(display, spec, 0, all, 0, want, numArr, 0)) {
+                Log.w(TAG, "eglChooseConfig 第二步失败（RGB=$wantR/$wantG/$wantB）")
+                continue
+            }
+            Log.i(TAG, "候选 config 共 $total 个（目标 RGB=$wantR/$wantG/$wantB）")
+
+            /* 逐个核对：与官方 ComponentSizeChooser.chooseConfig 一致。
+             * 额外要求 WINDOW_BIT —— 不支持 window 的 config 拿去
+             * eglCreateWindowSurface 必然失败。 */
             for (c in all) {
                 if (c == null) continue
                 val r = attrOf(c, EGL14.EGL_RED_SIZE)
                 val g = attrOf(c, EGL14.EGL_GREEN_SIZE)
                 val b = attrOf(c, EGL14.EGL_BLUE_SIZE)
                 val a = attrOf(c, EGL14.EGL_ALPHA_SIZE)
+                val d = attrOf(c, EGL14.EGL_DEPTH_SIZE)
                 val st = attrOf(c, EGL14.EGL_SURFACE_TYPE)
-                if (r == wantR && g == wantG && b == wantB &&
-                    (st and EGL14.EGL_WINDOW_BIT) != 0
+                val vid = attrOf(c, EGL14.EGL_NATIVE_VISUAL_ID)
+                val hasWindow = (st and EGL14.EGL_WINDOW_BIT) != 0
+                Log.i(
+                    TAG,
+                    "候选 RGBA=$r/$g/$b/$a depth=$d window=$hasWindow vid=$vid",
+                )
+                if (r == wantR && g == wantG && b == wantB && a == 0 &&
+                    d >= 0 && hasWindow
                 ) {
                     picked = c
-                    Log.i(TAG, "退回选中 config：RGBA=$r/$g/$b/$a " +
-                        "vid=${attrOf(c, EGL14.EGL_NATIVE_VISUAL_ID)}")
+                    Log.i(TAG, "选中 config：RGBA=$r/$g/$b/$a vid=$vid（精确匹配 alpha=0）")
                     break
                 }
             }
+            if (picked == null) {
+                /* 退一步：只要 RGB 位深对得上、支持 window 就用（放宽 alpha）。 */
+                Log.w(TAG, "没有精确匹配（alpha=0）的 config，退一步放宽 alpha 要求")
+                for (c in all) {
+                    if (c == null) continue
+                    val r = attrOf(c, EGL14.EGL_RED_SIZE)
+                    val g = attrOf(c, EGL14.EGL_GREEN_SIZE)
+                    val b = attrOf(c, EGL14.EGL_BLUE_SIZE)
+                    val a = attrOf(c, EGL14.EGL_ALPHA_SIZE)
+                    val st = attrOf(c, EGL14.EGL_SURFACE_TYPE)
+                    if (r == wantR && g == wantG && b == wantB &&
+                        (st and EGL14.EGL_WINDOW_BIT) != 0
+                    ) {
+                        picked = c
+                        Log.i(TAG, "退回选中 config：RGBA=$r/$g/$b/$a " +
+                            "vid=${attrOf(c, EGL14.EGL_NATIVE_VISUAL_ID)}")
+                        break
+                    }
+                }
+            }
+            if (picked != null) break
+            Log.w(TAG, "目标 RGB=$wantR/$wantG/$wantB 没选到，换下一档")
         }
+
         if (picked == null) {
-            Log.e(TAG, "候选里没有可配 window surface 的 config（目标 $wantR/$wantG/$wantB）")
-            lastError = "无可用的 EGLConfig（目标 RGB=$wantR/$wantG/$wantB）"
-            return false
+            /* 最后一档兜底：只要求 ES2 + 能上 window，位深随它给。
+             * 有些设备只暴露 10/10/10 或其它非常规组合。 */
+            Log.w(TAG, "常规位深都没选到，兜底：只要 ES2 + window")
+            val spec = intArrayOf(
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
+                EGL14.EGL_NONE,
+            )
+            val numArr = IntArray(1)
+            if (EGL14.eglChooseConfig(display, spec, 0, null, 0, 0, numArr, 0) &&
+                numArr[0] > 0
+            ) {
+                val all = arrayOfNulls<EGLConfig>(minOf(numArr[0], MAX_CONFIGS))
+                if (EGL14.eglChooseConfig(display, spec, 0, all, 0, all.size, numArr, 0)) {
+                    for (c in all) {
+                        if (c == null) continue
+                        val st = attrOf(c, EGL14.EGL_SURFACE_TYPE)
+                        if ((st and EGL14.EGL_WINDOW_BIT) != 0) {
+                            picked = c
+                            Log.i(
+                                TAG,
+                                "兜底选中 config：RGBA=${attrOf(c, EGL14.EGL_RED_SIZE)}/" +
+                                    "${attrOf(c, EGL14.EGL_GREEN_SIZE)}/" +
+                                    "${attrOf(c, EGL14.EGL_BLUE_SIZE)}/" +
+                                    "${attrOf(c, EGL14.EGL_ALPHA_SIZE)} " +
+                                    "vid=${attrOf(c, EGL14.EGL_NATIVE_VISUAL_ID)}",
+                            )
+                            break
+                        }
+                    }
+                }
+            }
+            if (picked == null) {
+                return fail("无可用的 EGLConfig（surfaceFormat=$surfaceFormat）")
+            }
         }
         config = picked
 
         val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
         context = EGL14.eglCreateContext(display, config, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
         if (context == EGL14.EGL_NO_CONTEXT) {
-            Log.e(TAG, "eglCreateContext 失败 0x${EGL14.eglGetError().toString(16)}")
-            lastError = "eglCreateContext 失败"
-            return false
+            return fail("eglCreateContext 失败 0x${EGL14.eglGetError().toString(16)}")
         }
         Log.i(TAG, "EGL 上下文创建成功，config=[${configDesc()}]")
         return true

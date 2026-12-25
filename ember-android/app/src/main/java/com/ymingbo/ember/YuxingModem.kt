@@ -264,6 +264,7 @@ class YuxingModem(
         }
     }
 
+    @Volatile
     private var protocol: String = ""
 
     /**
@@ -307,8 +308,18 @@ class YuxingModem(
             .build()
         val ws = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                protocol = response.header("Sec-WebSocket-Protocol") ?: ""
-                handler.post { if (webSocket === socket) status("已连接复活站服务", false) }
+                /* 🔴 2026-12-24 第三方审查 P1-6：protocol 以前在 OkHttp 回调线程上直接写，
+                 * 却在模拟线程里读（supportsTransfer()/canChat() 等），既非 @Volatile
+                 * 也没走 handler —— JMM 下模拟线程可能长期读到旧值 ""
+                 * （表现为「连上了但传输功能一直不出现」）。
+                 * 同文件 onMessage/onBinary/onFailure 都规规矩矩投递到 handler，这里保持一致。 */
+                val proto = response.header("Sec-WebSocket-Protocol") ?: ""
+                handler.post {
+                    if (webSocket === socket) {
+                        protocol = proto
+                        status("已连接复活站服务", false)
+                    }
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {

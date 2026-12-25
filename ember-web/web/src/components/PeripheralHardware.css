@@ -35,8 +35,8 @@
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(circle at center, #a19881 1.1px, transparent 1.6px) 2px calc(var(--paper-travel, 0px) * -1) / 5px 6px repeat-y,
-    radial-gradient(circle at center, #a19881 1.1px, transparent 1.6px) calc(100% - 3px) calc(var(--paper-travel, 0px) * -1) / 5px 6px repeat-y;
+    radial-gradient(circle at center, #a19881 1.1px, transparent 1.6px) 2px var(--paper-travel, 0px) / 5px 6px repeat-y,
+    radial-gradient(circle at center, #a19881 1.1px, transparent 1.6px) calc(100% - 3px) var(--paper-travel, 0px) / 5px 6px repeat-y;
 }
 .printer-sheet::before, .printer-sheet::after {
   content: '';

@@ -246,6 +246,39 @@ class PeripheralSound(context: Context) {
     }
 
     /**
+     * 带 40ms 淡出的收尾停声（对齐 Web 版 fade() 的 `stop(now + .04)`）。
+     *
+     * 步骤：先把缓冲里没播出去的积压 flush 掉（积压多少不可控，留着就是
+     * 「打印停了声音还在响」）→ 补写 40ms 线性淡出 → 定时 55ms 后硬停。
+     * **等待是固定的 55ms**，与缓冲积压无关。
+     */
+    private fun fadeOutStop(track: AudioTrack?, pcm: ShortArray, segEnd: Int, segLen: Int) {
+        val t = track ?: return
+        runCatching { t.pause() }
+        runCatching { t.flush() }
+        if (pcm.isEmpty() || segLen <= 0) {
+            stopTrack(t)
+            return
+        }
+        val n = minOf(24000 * 40 / 1000, segLen)   // 40ms @ 24kHz，且不超过本段长度
+        val tail = ShortArray(n)
+        /* 载体取**本段的末尾 40ms**（不是素材开头）—— 听起来才是这段音自然衰减，
+           而不是换成另一个声音。 */
+        val from = (segEnd - n).coerceAtLeast(0)
+        for (i in 0 until n) {
+            val env = 1.0 - (i.toDouble() / n)       // 1 → 0 线性包络
+            tail[i] = (pcm[from + i] * env).toInt().coerceIn(-32768, 32767).toShort()
+        }
+        runCatching {
+            t.write(tail, 0, n, AudioTrack.WRITE_BLOCKING)
+            t.play()
+        }
+        endTimer.schedule(object : java.util.TimerTask() {
+            override fun run() { executor.execute { stopTrack(t) } }
+        }, 55)
+    }
+
+    /**
      * 在指定声道播放一个音效片段。
      *
      * @param loop 是否循环（马达用）。循环时把片段当整个循环体反复写。
@@ -270,6 +303,8 @@ class PeripheralSound(context: Context) {
 
         run {
             // 已在 executor 内部，直接停声：此时前一条循环已因令牌失效退出。
+            // ⚠️ 这里必须硬停、不能做淡出：下面 acquireTrack() 会对同一个 track
+            // pause()+flush()，淡出段根本来不及播，留着淡出只会白白多延时。
             tokens.remove(channel)
             stopTrack(voices[channel])
             if (muted) return
@@ -318,7 +353,18 @@ class PeripheralSound(context: Context) {
                     executor.execute {
                         if (channelToken(channel) == myToken) {
                             tokens.remove(channel)
-                            stopTrack(track)
+                            /* 一段音自然播完时的收尾。
+                               ⚠️ 2026-12-23 先生改口：「我希望立即停，我不知道缓冲区播完需要多久，
+                               如果超过 1 秒，给人的感觉就是打印停了声音没停」。
+                               所以**不能**靠 stop() 让缓冲自然播完（那要多久取决于缓冲积压，
+                               不可控）。这里走「先 flush 丢积压、补写 40ms 淡出、55ms 后硬停」:
+                                 1) pause()+flush() 把缓冲区里没播出去的积压清掉
+                                    （积压多少不可控，不清就是先生说的「停了还在响」）；
+                                 2) 写 40ms 线性淡出（对齐 Web 的 fade 40ms），听感不是硬切；
+                                 3) endTimer 在 55ms 后 stopTrack() 收尾 —— 这个等待是
+                                    **固定 55ms**，与缓冲积压无关，不会再出现不确定的拖尾。
+                               */
+                            fadeOutStop(track, pcm, startFrame + count, count)
                         }
                     }
                 }

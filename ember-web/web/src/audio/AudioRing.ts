@@ -125,6 +125,10 @@ export class AudioRing {
    *
    * fceux 不会走到这里（写不下时 write 直接返回 0，生产者自己等）；
    * 我们的生产者在主循环里**不等**，一旦核心积压被全量抽干塞进来，就必须靠这里限深。
+   *
+   * 🔴 2026-12-24 第三方审查 P3-1：`write()` 已按 `CAPACITY - count` 截断，
+   * 所以这个分支**实际上不可达**（count 恒 <= CAPACITY）。保留它只作为防御，
+   * 不要据此以为环形缓冲仍可能超限、从而在别处放过真正的上限处理。
    */
   trim(): void {
     if (this.count > CAPACITY) {

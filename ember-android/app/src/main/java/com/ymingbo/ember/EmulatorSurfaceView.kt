@@ -94,12 +94,28 @@ class EmulatorSurfaceView @JvmOverloads constructor(
              * 实现上用 requestSurfaceRebuild()：主线程 post 一帧，
              * 等旧渲染线程退出、释放完 Canvas 锁之后再重建。
              */
-            if (field && !isInEditMode) {
+            /* 🔴 2026-12-24 第二版：**切回 2D 也要重建 Surface**。
+             *
+             * 先生实测：切 3D 黑屏 → 切回 2D 也黑屏 → **切后台再切回来，2D 就正常了**。
+             * 这条现象把范围锁死了：渲染线程本身没问题（切后台那趟走的是
+             * surfaceDestroyed → surfaceCreated → surfaceChanged 全链路，一切复位）。
+             * 也就是说 —— 切 3D 时 requestSurfaceRebuild 的 setFormat 若没
+             * 真正触发回调，Surface 还是那张旧的（已被 EGL/Canvas 先后占用过的），
+             * 状态就僵在那里；切回 2D 时什么重建都不做，于是继续僵着。
+             *
+             * 修法：切回 2D 也走 requestSurfaceRebuild()，与切 3D 对称，
+             * 强制把 Surface 换新、旧线程退出、新线程在干净 Surface 上接管 ——
+             * 效果等价于「切后台再切回来」那条已经验证有效的路径。 */
+            /* 先把新目标模式写下去，再发起重建 —— 重建流程里新起的线程
+             * 要读到的是**新值**，否则它会以旧 mode 启动又马上退出。 */
+            requestedMode = field
+            if (!isInEditMode) {
                 requestSurfaceRebuild()
             }
 
-            requestedMode = field
             android.util.Log.i("EmulatorSurfaceView", "use3d -> $field（等待渲染线程自行切换）")
+            /* 看门狗：重建若没起线程，400ms×5 次内补起。 */
+            scheduleRenderWatchdog("use3d=$field")
         }
 
     /**
@@ -171,12 +187,29 @@ class EmulatorSurfaceView @JvmOverloads constructor(
                      *   · 第二次回到原值也一定生效（因为当前已是 TRANSLUCENT）。
                      * 中间那一瞬间不会显示出来 —— 重建期间 Surface 不可见，
                      * 且两次调用在同一帧内先后完成。 */
-                    val target = if (actualFormat != 0) {
-                        actualFormat
+                    /* 🔴 2026-12-24 三改：**bounce 绝不能再用 TRANSLUCENT**。
+                     *
+                     * 先生反馈的 3D 失败提示是：
+                     *   「3D 失败: 无可用的 EGLConfig（目标 RGB=5/6/5）」
+                     * 原因就是这里：上一版拿 PixelFormat.TRANSLUCENT(-3) 做
+                     * bounce 值调 setFormat，系统把它当成了 **RGB_565** 落地，
+                     * 于是 surfaceChanged 报回来的 format=4 → actualFormat=4
+                     * → init3d 按 5/6/5 去要 config → 这台设备根本没有 565 的
+                     * config → eglChooseConfig 返回 0 → 3D 初始化失败、回退 2D。
+                     * 这也解释了为什么「切 3D 黑屏一下又出来 2D 画面」。
+                     *
+                     * 改法：bounce 与 target 都在 **同深度的 32 位格式**之间切换：
+                     *   RGBA_8888(1) ↔ RGBX_8888(2)
+                     * 两者值不同 → setFormat 一定生效（会真的重建缓冲），
+                     * 但色彩深度一样 → 不会把 Surface 降成 565。
+                     * 而且 target 一律回到 RGBA_8888 ——3D 的 EGL config 走 8888，
+                     * 必须和 Surface 的格式对齐（历史教训：vid=4 vs fmt=0x1 不合）。 */
+                    val target = android.graphics.PixelFormat.RGBA_8888
+                    val bounce = if (target == android.graphics.PixelFormat.RGBA_8888) {
+                        android.graphics.PixelFormat.RGBX_8888
                     } else {
                         android.graphics.PixelFormat.RGBA_8888
                     }
-                    val bounce = android.graphics.PixelFormat.TRANSLUCENT
                     val before = changedCount
                     surfaceReady = false
                     runCatching { holder.setFormat(bounce) }
@@ -191,20 +224,44 @@ class EmulatorSurfaceView @JvmOverloads constructor(
                         "已请求 Surface 重建：$bounce → $target，" +
                             "changedCount $before → $changedCount",
                     )
+                    /* 🔴 2026-12-24 四改：给 surfaceChanged 一个「重建窗口收尾」的目标。
+                     * 两次 setFormat 会带来两轮 Surface 销毁-创建，第二轮的最后一次
+                     * surfaceChanged 到达才算 Surface 稳定；那之前一律不起线程。
+                     * 若两次 setFormat 是同步发完回调的，changedCount 已经达到了，
+                     * surfaceChanged 不会再补，所以这里也做一次即时收尾。 */
+                    rebuildTargetChanges = before + 2
+                    /* 两次 setFormat 若已同步把回调发完，changedCount 已经到位，
+                     * surfaceChanged 不会再走 → 这里补一次收尾。 */
+                    if (changedCount >= rebuildTargetChanges) {
+                        rebuildTargetChanges = 0
+                        rebuilding = false
+                        Log.i("EmulatorSurfaceView", "重建窗口收尾（同步回调）：changedCount=$changedCount 起线程")
+                        startRenderThread()
+                    }
 
                     /* 3. 有些机型 setFormat 不会立刻触发重建回调，
                      * 这时由 surfaceCreated 里的 startRenderThread 起来；
                      * 若没触发，等 400ms 后主动起一次，保证不会"卡死在黑屏"。 */
                     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        // 兜底期已过：先解除封锁（startRenderThread 在 rebuilding=true 时会拒绝起线程）
+                        rebuildTargetChanges = 0
+                        rebuilding = false
                         if (renderThread?.isAlive != true && holder.surface?.isValid == true) {
                             Log.i("EmulatorSurfaceView", "重建后未收到回调，主动起渲染线程")
                             startRenderThread()
                         }
-                        // 兜底期已过：解除封锁，此后由渲染线程自行管理接棒
-                        rebuilding = false
                     }, 400)
                 } catch (t: Throwable) {
                     Log.w("EmulatorSurfaceView", "Surface 重建请求失败: ${t.message}")
+                    /* 🔴 2026-12-24 第三方审查 P1-2：异常路径也必须解除 rebuilding。
+                     * 原来只在 postDelayed 的回调里复位：若 try 块在注册 postDelayed
+                     * 之前就抛异常，rebuilding 永远停 true → renderLoop 尾部
+                     * `if (rebuilding) return` 不许起接棒线程 → 画面永久黑屏。 */
+                    rebuilding = false
+                    rebuildTargetChanges = 0
+                    if (renderThread?.isAlive != true && holder.surface?.isValid == true) {
+                        startRenderThread()
+                    }
                 }
             }
         }, "ember-surface-rebuild").start()
@@ -233,10 +290,60 @@ class EmulatorSurfaceView @JvmOverloads constructor(
     @Volatile
     private var requestedMode: Boolean = false
 
+    /**
+     * 🔴 2026-12-24 保活：确保「现在应该有画面」时，渲染线程一定活着。
+     *
+     * 事故：release(混淆) 版切 3D 电视黑屏后**切回 2D 也一直是黑屏**。
+     * 排查发现渲染线程只有两条起线程路径（surfaceCreated、
+     * requestSurfaceRebuild 的 400ms 兜底），**没有任何自愈**：
+     *   · 切 3D 时 requestSurfaceRebuild 走 awaitRenderThreadExit 把
+     *     rendering 置 false，旧线程退出并把 renderThread 清空；
+     *   · 若此时 setFormat 没触发 surfaceCreated、或 400ms 兜底时
+     *     surface 还没就绪（isValid=false）→ **没人再起线程**；
+     *   · 此后切回 2D 不进 requestSurfaceRebuild（条件要 field=true），
+     *     也没有别的入口，于是永久黑屏。
+     *
+     * 这里加一层自愈：只要 Surface 有效、有渲染意图、但线程不在，
+     * 就在主线程 post 一个短延迟再检查；最多重试若干次后静默放弃
+     * （避免 Surface 真被销毁时无限空转）。
+     */
+    private fun scheduleRenderWatchdog(reason: String) {
+        val main = android.os.Looper.getMainLooper()
+        val handler = android.os.Handler(main)
+        /* 重试 5 次 × 每 400ms（共约 2 秒）：旧线程可能还在 lockCanvas 里没退干净，
+         * 一次检查太容易落空；而且切 3D 的重建流程本身就要几百毫秒。 */
+        for (i in 0 until 5) {
+            handler.postDelayed({
+                if (renderThread?.isAlive == true) return@postDelayed
+                /* 🔴 2026-12-24 看门狗不得插手正在进行重建：
+                 * 重建流程（requestSurfaceRebuild）期间旧线程已退出、
+                 * renderThread 已为 null，而新线程要等 Surface 回调才起。
+                 * 看门狗若在这时补起，会和重建流程各起一个 → 两个线程抢同一个
+                 * Surface（先生实测日志：看门狗补起后 3ms 又出现一次
+                 * 「renderLoop 启动, mode=true」，随后 3D 初始化成功两次）。
+                 * 重建期间的线程由 surfaceCreated / 400ms 兜底负责。 */
+                if (rebuilding) return@postDelayed
+                val surf = holder.surface
+                if (surf == null || !surf.isValid) return@postDelayed
+                if (requestedMode != use3d) requestedMode = use3d
+                rendering = true
+                Log.i("EmulatorSurfaceView", "看门狗补起渲染线程第 ${i + 1} 次（$reason）")
+                startRenderThread()
+            }, 400L * (i + 1))
+        }
+    }
+
     /** 起渲染线程（只在 surface 有效时调）。 */
     @Synchronized
     private fun startRenderThread() {
+        /* P0-3b：renderThread 现在只由线程自己退出时清（见 renderLoop 尾部），
+           所以这里看到的是可靠值：活着就绝不重复起第二个。 */
         if (renderThread?.isAlive == true) return
+        /* 🔴 2026-12-24：重建期间不许从旁路起线程。
+         * surfaceCreated 会先把 rebuilding 置 false 再调本函数，所以
+         * 「重建后的正常起线程」不受影响；挡住的是看门狗/兜底定时器
+         * 在重建窗口里抢跑（会和重建流程各起一个线程）。 */
+        if (rebuilding) return
         rendering = true
         renderThread = Thread { renderLoop(holder) }.apply {
             name = "ember-render"
@@ -288,6 +395,10 @@ class EmulatorSurfaceView @JvmOverloads constructor(
 
     /** 帧缓冲对应的 Bitmap（渲染线程独占复用）。 */
     private var bitmap: Bitmap? = null
+
+    /** surfaceDestroyed 时渲染线程还活着 → 由它自己在退出时回收 bitmap（P0-3）。 */
+    @Volatile
+    private var recycleBitmapOnExit = false
     private val paint = Paint().apply { isFilterBitmap = false; isAntiAlias = false }
 
     /**
@@ -409,9 +520,31 @@ class EmulatorSurfaceView @JvmOverloads constructor(
                 "frame=${holder.surfaceFrame.width()}x${holder.surfaceFrame.height()} use3d=$use3d",
         )
         requestedMode = use3d
-        // 新 Surface 就绪 → 解除重建封锁，允许渲染线程正常接棒
-        rebuilding = false
-        startRenderThread()
+        /* 🔴 2026-12-24 四改：**surfaceCreated 不再复位 rebuilding**。
+         *
+         * 先生实测 v176 日志（23:52:28）：
+         *   28.214 旧线程退出(reason=rendering=false) → 重建开始 rebuilding=true
+         *   28.220 created #1  ← 旧代码在这里把 rebuilding=false
+         *   28.222 created #2
+         *   28.257 3D 初始化成功
+         *   28.267 新线程退出 rendering=false ← 第二次 setFormat 又销毁了 Surface
+         *   28.614 看门狗补起线程（此时无线程）
+         *
+         * 根因：重建流程要连续 setFormat 两次（bounce→target）才能让系统真换缓冲，
+         * 于是有两轮 surfaceDestroyed→surfaceCreated。第一轮 created 就把
+         * rebuilding 复位了，第二轮 setFormat 销毁 Surface 时 rendering=false，
+         * 刚起的线程立刻死掉；又因为 rebuilding 已经 false，看门狗 400ms 后
+         * 看到无线程就补起 —— 于是「初始化成功后线程又死」。
+         *
+         * 修法：重建窗口里一律不起线程、也不解除封锁，由重建流程自己在
+         * 窗口结束时（最后一次 surfaceChanged / 400ms 兜底）统一复位并起一次线程。
+         * 非重建期的 surfaceCreated（首次启动、切后台回来）rebuilding 本来就是
+         * false，照常起线程。 */
+        if (rebuilding) {
+            Log.i("EmulatorSurfaceView", "surfaceCreated：重建窗口内，不起线程（等窗口结束）")
+        } else {
+            startRenderThread()
+        }
     }
 
     /**
@@ -431,6 +564,11 @@ class EmulatorSurfaceView @JvmOverloads constructor(
     /** surfaceChanged 回调计数（诊断用：判断回调到底有没有来过）。 */
     private var changedCount = 0
 
+    /** 重建窗口收尾点：changedCount 达到这个值才算 Surface 稳定（见 surfaceChanged）。
+     *  0 表示不在重建窗口内。 */
+    @Volatile
+    private var rebuildTargetChanges = 0
+
     /** Surface 实际的像素格式（由 surfaceChanged 回调报告，诊断用）。 */
     @Volatile
     private var actualFormat = 0
@@ -441,6 +579,16 @@ class EmulatorSurfaceView @JvmOverloads constructor(
             "surfaceChanged 回调: format=0x${format.toString(16)} ${width}x$height（第 ${++changedCount} 次）",
         )
         actualFormat = format
+        /* 🔴 2026-12-24 四改：重建窗口收尾 —— 等两次 setFormat 的回调都走完
+         * 才解除封锁并起线程。之前的做法是 surfaceCreated 里直接复位
+         * rebuilding，导致第一轮 created 就解封，第二轮 setFormat 销毁
+         * Surface 时把刚起的线程打死。 */
+        if (rebuilding && rebuildTargetChanges > 0 && changedCount >= rebuildTargetChanges) {
+            rebuildTargetChanges = 0
+            rebuilding = false
+            Log.i("EmulatorSurfaceView", "重建窗口收尾：Surface 已稳定（changedCount=$changedCount），起线程")
+            startRenderThread()
+        }
         // 缓冲就绪信号，先于一切处理 —— 让等着的渲染线程尽快往下走
         surfaceReady = true
 
@@ -481,6 +629,10 @@ class EmulatorSurfaceView @JvmOverloads constructor(
         if (runningMode == true) {
             tv?.resize(width, height)
         }
+        /* 缓冲真正就绪这一刻是起线程的最佳时机：surfaceCreated 里可能
+         * 太早（isValid 为 true 但尺寸为 0）导致 init3d 直接失败。
+         * 这里补一次看门狗，线程不在就起一个。 */
+        scheduleRenderWatchdog("surfaceChanged ${width}x$height")
     }
 
     /** EGL surface 的实际尺寸（3D 模式下的绘制范围 = 整个视图）。 */
@@ -549,11 +701,37 @@ class EmulatorSurfaceView @JvmOverloads constructor(
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        /* 🔴 2026-12-24 第三方审查 P0-3：不要在主线程 `join(500)` 之后立刻 recycle。
+         *
+         * 原来的写法是「等 500ms → 不管线程死活就 recycle()」。join 超时后旧渲染线程
+         * 可能仍在 drawBitmap，这时 recycle 会抛 `trying to use a recycled bitmap`，
+         * 或者更隐蔽地写入已释放的像素内存。而且 join 本身还会卡 UI。
+         *
+         * 改成**所有权交接**：bitmap 本来就只归渲染线程使用（见字段注释
+         * 「渲染线程独占复用」），所以把回收也交给它 —— 它退出循环时自己收尾。
+         * 主线程不 join、不碰 bitmap，界面立刻可用。
+         */
         rendering = false
-        renderThread?.join(500)
-        renderThread = null
-        bitmap?.recycle()
-        bitmap = null
+        /* 🔴 2026-12-24 二手审查 P0-3b（上一轮 P0-3 的整改回归）：
+         *
+         * 上一轮把位图回收交给「退出的那个渲染线程」，但**没有把三件事绑到线程生命周期上**，
+         * 留下三个并发窗口：
+         *   1. 这里无条件 `renderThread = null` → 紧接着 surfaceCreated 调
+         *      startRenderThread，它只看 `renderThread?.isAlive`（看到 null）→
+         *      直接起**第二个**线程，与还在 release3d() 收尾的旧线程并存。
+         *   2. 旧线程退出尾部 `bitmap?.recycle()` 读的是**共享字段**，
+         *      此时新线程可能正拿这个位图 copyPixelsFromBuffer → 花屏/黑屏。
+         *   3. 旧线程退出尾部用 `rendering` 判断要不要起接棒线程，而 rendering
+         *      已被新线程置 true → 旧线程**再起一个**，线程数 2~3 个抢同一个 Surface。
+         *
+         * 修法（按报告建议三条，全部做）：
+         *   · 不在主线程清 renderThread —— 改由线程自己在退出时清（见 renderLoop 尾部）。
+         *   · 退出回收时用线程自己捕获的那份位图，并且只在「没有别的渲染线程」时才回收。
+         *   · 接棒判断改看 renderThread 字段（线程自己清完只剩 null 时才起）。
+         *
+         * 主线程依然不 join、不碰 bitmap（上一轮 P0-3 的收益保留）。
+         */
+        recycleBitmapOnExit = true
     }
 
     /** 渲染循环：拿帧缓冲画到 Surface（不经过 UI 线程与 Compose）。 */
@@ -779,6 +957,32 @@ class EmulatorSurfaceView @JvmOverloads constructor(
         }
         // 线程退出：先释放本线程持有的 Surface 资源（EGL 上下文线程绑定，必须在这里放）
         release3d()
+        /* 诊断：退出原因一眼可见。以前只打「renderLoop 启动」，
+         * 线程为什么死掉全靠猜（先生实测日志里线程莫名消失、看门狗补起）。 */
+        android.util.Log.i(
+            "EmulatorSurfaceView",
+            "renderLoop 退出 reason=${if (rendering) "模式切换($mode->$requestedMode)" else "rendering=false(主动喊停)"} " +
+                "rendering=$rendering requestedMode=$requestedMode mode=$mode rebuilding=$rebuilding",
+        )
+
+        /* P0-3b：只有「本线程是当前登记的渲染线程」时才回收位图并清字段。
+           若 surfaceDestroyed 之后 surfaceCreated 已经起了新线程（它会覆盖
+           renderThread 字段），旧线程走到这里就不是登记线程 —— 不许碰共享位图，
+           新线程正在用。 */
+        val released = synchronized(this) {
+            if (renderThread === Thread.currentThread()) {
+                if (recycleBitmapOnExit) {
+                    recycleBitmapOnExit = false
+                    bitmap?.recycle()
+                    bitmap = null
+                }
+                renderThread = null
+                true
+            } else {
+                false
+            }
+        }
+
         runningMode = null
 
         /* 因模式切换而退出 → 在本线程起一个新线程接棒。
@@ -803,15 +1007,52 @@ class EmulatorSurfaceView @JvmOverloads constructor(
             android.util.Log.i("EmulatorSurfaceView", "Surface 重建中，本线程不再起接棒线程")
             return
         }
-        val stillWanted = rendering && holder.surface.isValid && requestedMode != runningMode
-        if (rendering && holder.surface.isValid) {
-            android.util.Log.i("EmulatorSurfaceView", "起新线程接棒 mode=$requestedMode")
-            renderThread = Thread { renderLoop(holder) }.apply {
-                name = "ember-render"
-                start()
+        /* 🔴 P0-3b：这里以前用 `rendering` 当条件。rendering 是共享字段，别的线程
+           （startRenderThread）会把它置回 true → 旧线程看到 true 就**再起一个**
+           接棒线程并覆盖 renderThread 字段 → 线程数 2~3 个抢同一个 Surface。
+           改成：只有「刚刚把自己摘干净的那个线程」（released == true）才够格起接棒线程，
+           并且起之前再确认没人抢先起过。 */
+        /* 🔴 2026-12-24 P0 无限循环修复：接棒必须「还想要画面」且「是模式切换导致的退出」。
+         *
+         * 症状（先生实测日志）：同一毫秒内「renderLoop 启动, mode=false」与
+         * 「起新线程接棒 mode=false」交替刷屏，线程数涨到几百个。
+         *
+         * 根因：`rendering = false` 是**外部主动喊停**（awaitRenderThreadExit /
+         * surfaceDestroyed），旧线程收尾时走到这里，`released` 为 true 且
+         * surface 仍有效（还没销毁、或马上要重建），于是无条件起了一个接棒线程；
+         * 而接棒线程启动时 rendering 仍是 false，`while (rendering)` 一次都不进，
+         * 立刻又走到这段 → 再起一个 → 无限循环。
+         *
+         * 判据（两条件都要）：
+         *   · rendering == true  → 没人喊停，渲染意图还在；
+         *   · requestedMode != mode → 确实是模式切换让本线程 break 出来的。
+         * 主动喊停的退出（rendering == false）**不许自己复活**。
+         *
+         * 注意：下面不能再拿 `requestedMode != runningMode` 当判据 ——
+         * runningMode 在上文已被置 null，Boolean 与 null 比较恒不等，
+         * 那个表达式永远是 true。必须用退出前捕获的局部 `mode` 比。 */
+        val modeChanged = requestedMode != mode
+        val stillWanted = rendering
+        if (released && holder.surface.isValid && rendering && modeChanged) {
+            synchronized(this) {
+                if (renderThread == null || renderThread?.isAlive != true) {
+                    android.util.Log.i("EmulatorSurfaceView", "起新线程接棒 mode=$requestedMode")
+                    renderThread = Thread { renderLoop(holder) }.apply {
+                        name = "ember-render"
+                        start()
+                    }
+                }
             }
         } else if (!stillWanted) {
             android.util.Log.i("EmulatorSurfaceView", "渲染线程退出，不再重建")
+            /* 🔴 线程退出了、但上层仍要画面（rendering 还是 true，却没能接棒，
+             * 比如 Surface 当时不可用）→ 说明是「异常退出」。
+             * 挂一个看门狗，Surface 恢复后立刻把线程拉起来；
+             * 否则切回 2D 时没有任何入口起线程 → 永久黑屏。
+             * 主动喊停（rendering == false）走的是上面接棒分支的否定路径，
+             * 但 !stillWanted == true 也会落到这里 —— 所以再加一层
+             * 「确实还有意图」才挂看门狗。 */
+            if (rendering && requestedMode == use3d) scheduleRenderWatchdog("线程退出但仍有渲染意图")
         }
     }
 
@@ -984,6 +1225,23 @@ class EmulatorSurfaceView @JvmOverloads constructor(
 
     private fun report3d(msg: String) {
         android.util.Log.i("EmulatorSurfaceView", "[3D] $msg")
+        /* 🔴 2026-12-24：3D 初始化失败的原因原来只写 logcat，先生看不到，
+         * 于是「3D 黑屏」排查只能靠猜。这里补一次性 Toast 把失败原因亮出来
+         * （不常驻界面，不违反「调试信息不留界面」的要求）；
+         * 只对「3D 失败」开头的消息弹，普通的 3D 成功/诊断日志不弹。 */
+        if (msg.startsWith("3D 失败")) {
+            try {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    try {
+                        android.widget.Toast
+                            .makeText(context.applicationContext, msg, android.widget.Toast.LENGTH_LONG)
+                            .show()
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     /**
@@ -1252,7 +1510,7 @@ class EmulatorSurfaceView @JvmOverloads constructor(
                 // 移动时才发 `MOVE, -1, -1, dx, dy`（**绝对坐标传 -1，只给位移**）。
                 // 之前安卓每帧都送真实绝对坐标，裕兴按绝对坐标定位，
                 // 指针自然就跟着手指跑过去了。
-                emu.sendMouse(0, fx, fy, dx, dy, 0)
+                emu.sendMouse(0, fx, fy, dx, dy, 0, hasPointer = true)
             }
 
             MotionEvent.ACTION_MOVE -> {
@@ -1264,7 +1522,7 @@ class EmulatorSurfaceView @JvmOverloads constructor(
                     }
                 }
                 // 纯位移：绝对坐标传 -1，指针只按手指的位移量走、不跳到触摸点。
-                emu.sendMouse(0, -1, -1, dx, dy, 0)
+                emu.sendMouse(0, -1, -1, dx, dy, 0, hasPointer = false)
             }
 
             MotionEvent.ACTION_UP -> {
@@ -1279,9 +1537,9 @@ class EmulatorSurfaceView @JvmOverloads constructor(
                 tapMoved = false
                 lastFramePos = null
                 if (isTap) {
-                    emu.sendMouse(1, fx, fy, 0, 0, 1)                   // 按下
+                    emu.sendMouse(1, fx, fy, 0, 0, 1, hasPointer = true)   // 按下
                     handler.postDelayed({
-                        emu.sendMouse(2, fx, fy, 0, 0, 0)               // 抬起
+                        emu.sendMouse(2, fx, fy, 0, 0, 0, hasPointer = true)   // 抬起
                     }, TAP_HOLD_MS)
                 }
             }

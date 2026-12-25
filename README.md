@@ -190,6 +190,35 @@ npm run build   # 产出到 web/dist/，纯静态，可直接部署
 
 ## 版本更新
 
+### 1.5.3 — 安卓 3D 电视黑屏修复、打印机动效修正、第三方代码审核整改
+
+本版集中做稳定性和合规整改。
+
+**安卓 3D 电视黑屏修复**：release 变体开启 R8 混淆后，`GlProgram` 的 companion
+静态方法（`loadFromAssets` / `compile` / `ensureFragmentPrecision`）被当作未用代码
+裁掉，`TvRenderer` 仍按名字调用，7 个着色器一个都装不上 → 黑屏。`proguard-rules.pro`
+补 `GlProgram` / `TvRenderer` 的 keep。
+
+**安卓渲染线程无限重启修复**：接棒分支未判 `rendering` / `modeChanged`，
+`runningMode` 置空后「模式不同」恒真，主动喊停也再起新线程 → 死循环；补判据。
+
+**打印进纸器动效**：裕兴老版 WPS、小霸王 WPS 换页不发 `FF`，只靠空闲超时停在
+撕纸位时 `hasContent` 仍为 1，动效永不停；判据改为 `hasContent && !pageSaved()`
+（「已停在撕纸位且其后无新内容」即停），Web 与安卓一致。Web 走纸改为每帧连续推进
+（14px/s，70px 回绕）不再一顿一顿。
+
+**安卓版发布配置**：release 变体启用 R8 混淆 + 资源收缩（新增 `proguard-rules.pro`，
+APK 约缩小 31%）、新增 `signingConfigs.release`（缺 `keystore.properties` 回落 debug
+签名）、`allowBackup=false`、Gradle Wrapper 改用官方源并加 `distributionSha256Sum`。
+
+**第三方代码审核整改（已修 30 项 / 未修 6 项）**：整体按 GPL-3.0 分发，新增 `NOTICE`
+与 `THIRD_PARTY_NOTICES.md`；C API 补 `ember_get_create_error()`、
+`ember_send_mouse_ex(..., hasPointer)`、`ember_save_state` 改 `std::malloc`；
+文件大小上限（ROM 8MB / 软盘 3MB / 磁带 50MB）；`StateReader::fillVector`；
+安卓 `JniStr` RAII、位图回收交渲染线程、`EglCore.fail()`；录像格式 v2 兼容读 v1；
+两份 CMake 排除清单合一、`env.sh` 去绝对路径、`sourcemap` 默认关闭。
+完整明细见 [CHANGELOG.md](CHANGELOG.md)。
+
 ### 1.5.2 — 输入相关 bug 修复、安卓版使用体验优化
 
 本版集中修输入链路：**右 Shift 失效**（部分浏览器 / 输入法按 Shift 时 `e.code`

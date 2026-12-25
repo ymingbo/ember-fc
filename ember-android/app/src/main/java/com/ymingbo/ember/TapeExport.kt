@@ -73,17 +73,28 @@ object TapeExport {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
 
+            /* 🔴 2026-12-24 第三方审查 P1-7：ParcelFileDescriptor 以前从不 close，
+               每次导出泄漏一个 fd（Android 单进程上限通常 1024，且 StrictMode 会报
+               AFileDescriptorLeak）。用 use 包住，muxer 的 stop/release 在 finally 里，
+               比 use 块更晚执行 —— 所以 muxer 在 finally 释放时 fd 还开着，顺序安全。 */
             val fd = context.contentResolver.openFileDescriptor(uri, "w")
                 ?: return "无法写入文件"
+            fd.use { pfd ->
             /* MediaMuxer 的 openFileDescriptor 版本接受 FileDescriptor；直接传 fd.fd(Int) 编不过。 */
             muxer = MediaMuxer(
-                fd.fileDescriptor,
+                pfd.fileDescriptor,
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
             )
 
             val bufferInfo = MediaCodec.BufferInfo()
             var offset = 0
             var inputDone = false
+            /* 🔴 2026-12-24 二手审查 P1-7b（上一轮 P1-7 的整改回归）：
+               上一轮顺手加的 60 秒上限是**静默截断** —— 核心 ember_tape_get_recording
+               返回整段录音且无上限，Web 侧 tapeMp3.ts 也是遍历 samples.length 全量，
+               安卓只编前 60 秒、导出成功后还调 markTapeExported 让界面显示「已导出」。
+               录 3 分钟只导出 60 秒且没有任何提示 → 已删除该上限，与 Web 口径一致。
+               死循环防护不靠截断：终止只由 offset 走完 samples.size 与编码器 EOS 决定。 */
 
             while (true) {
                 /* ---- 喂输入 ---- */
@@ -91,7 +102,12 @@ object TapeExport {
                     val inIndex = codec.dequeueInputBuffer(TIMEOUT_US)
                     if (inIndex >= 0) {
                         val inBuf = codec.getInputBuffer(inIndex)
-                        if (inBuf != null && offset < samples.size) {
+                        if (inBuf == null) {
+                            /* 🔴 P1-7：getInputBuffer 返回 null 是**瞬态**（编码器还没给 buffer），
+                               以前直接落进 else 分支发 EOS —— 录音被截断还没有任何错误提示。
+                               空提交一帧，下一轮再取；真正的 EOS 只由 offset 决定。 */
+                            codec.queueInputBuffer(inIndex, 0, 0, 0, 0)
+                        } else if (offset < samples.size) {
                             inBuf.clear()
                             val count = minOf(FRAME_SAMPLES, samples.size - offset)
                             /* ShortArray → ByteBuffer：AAC 编码器吃 PCM 16bit，按 native 序写即可。 */
@@ -148,6 +164,7 @@ object TapeExport {
                     }
                 }
             }
+            }   // fd.use 结束
         } catch (e: Exception) {
             return "导出音频失败，录音仍在，可以重试（${e.message ?: e::class.simpleName}）"
         } finally {

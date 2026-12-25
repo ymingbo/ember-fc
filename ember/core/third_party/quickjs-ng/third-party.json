@@ -10,5 +10,7 @@
   "license": "MIT",
   "licenseFile": "LICENSE",
   "homepage": "https://github.com/quickjs-ng/quickjs",
-  "usage": "mapper 插件的沙箱"
+  "usage": "mapper 插件的沙箱",
+  "derivation": "源码随附在 third_party/quickjs-ng（quickjs.c 等）；用作 mapper 插件的沙箱。",
+  "license-compat": "MIT：保留版权声明与许可文本即可。"
 }

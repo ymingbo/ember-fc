@@ -227,6 +227,7 @@ constexpr std::string_view SB97_STATE_MACHINE = "sb97";
 std::vector<std::uint8_t> Sb97Machine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("S97M"));
   out.text(std::string(SB97_STATE_MACHINE));
   out.i64(scheduler_.now());
@@ -254,6 +255,7 @@ std::vector<std::uint8_t> Sb97Machine::saveState() const {
 
 void Sb97Machine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("S97M"));
   if (in.text() != SB97_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是小霸王 97 的存档");
   const hw::MasterTime now = in.i64();

@@ -25,7 +25,18 @@ import { Fader, Lever, Seg } from './components/RetroControls';
  * 键盘弹出 → visualViewport 变矮 → --app-h 变小 → 整页跟着收缩，
  * 画面始终留在可见区内。
  */
-function useViewportHeight() {
+function useViewportHeight(): boolean {
+  /* 🔴 2026-12-23 先生：「web版也有之前安卓版点两次按钮才能呼出键盘的 bug，对照安卓版修」。
+     安卓那边的根因（见 MainActivity.kt 的 imeVisible 注释）是：那颗 ⌨ 键只盲翻
+     imeOn 布尔量 —— 用户手动收起系统键盘后 imeOn 仍是 true，第一下被当成「收起」
+     （看起来没反应），第二下才真呼出。
+     安卓的修法是**看真实可见性**（decorView 的 WindowInsets.ime()）。
+     Web 没有 insets API，等价信号就在这个 hook 里已经算出来了：
+     `shift = max(0, baseHeight - vv.height - vv.offsetTop)` ——
+     软键盘弹出时 visualViewport 高度变矮，shift 就是键盘占掉的高度。
+     shift 明显大于 0 ⇔ 键盘真的在屏幕上。用它当 imeVisible，⌨ 键就能照安卓那样
+     「按真实可见性决定收起还是呼出」。 */
+  const [imeVisible, setImeVisible] = useState(false);
   useEffect(() => {
     const vv = window.visualViewport;
 
@@ -71,6 +82,9 @@ function useViewportHeight() {
          vv.offsetTop 是浏览器自己滚动的量，一并计入以免重复平移。 */
       const shift = Math.max(0, baseHeight - h - (vv.offsetTop || 0));
       root.style.setProperty('--app-shift', shift + 'px');
+
+      /* 键盘可见性（阈值 120px：键盘高度通常 250-350px，旋转等抖动远小于它） */
+      setImeVisible(shift > 120);
     };
 
     apply();
@@ -86,6 +100,8 @@ function useViewportHeight() {
       window.removeEventListener('orientationchange', apply);
     };
   }, []);
+
+  return imeVisible;
 }
 
 /* ------------------------------------------------------------------ 版本号
@@ -101,7 +117,7 @@ function useViewportHeight() {
    用来区分「给用户测的第几版」，与仓库 tag 互不干扰。 */
 
 /** 对外发布版本号 —— 跟 git tag 一致，界面显示的就是这个。只在推仓库时改。 */
-const RELEASE_VERSION: string = '1.5.2';
+const RELEASE_VERSION: string = '1.5.3';
 
 /** 工作区迭代号 —— 每次打包给用户测就 +1。不显示在界面上。
     导出是为了让打包脚本（package.py）能读出来写进使用说明，
@@ -109,7 +125,7 @@ const RELEASE_VERSION: string = '1.5.2';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.17.45';
+export const WORK_VERSION: string = '3.17.56';
 
 /**
  * 关于框里显示的版本串（先生 2026-12-22 定）。
@@ -282,8 +298,9 @@ function storeDisplayPreference(key: string, value: string) {
 }
 
 export default function App() {
-  /* 页面高度跟随可视区（软键盘弹出时收缩），必须最先执行 */
-  useViewportHeight();
+  /* 页面高度跟随可视区（软键盘弹出时收缩），必须最先执行。
+     imeVisible = 系统键盘此刻**真实**是否在屏幕上（同安卓 `imeVisible`）。 */
+  const imeVisible = useViewportHeight();
 
   const {
     state,
@@ -318,6 +335,7 @@ export default function App() {
     listCardRoms,
     importCardRom,
     floppyStates,
+    floppyError,
     floppyMotorRef,
     floppyInsert,
     builtinFloppies,
@@ -428,6 +446,11 @@ export default function App() {
       noticeTimerRef.current = null;
     }, 5000);
   }, []);
+  /* P2-2：软盘被拒（如镜像超过 3 MB 上限）时把核心给的原因显示出来，
+     别让用户只听到 deny 音。空串不提示。 */
+  useEffect(() => {
+    if (floppyError) showNotice(floppyError, 'error');
+  }, [floppyError, showNotice]);
   const [volume, setVolumeState] = useState(0.5);
   /* 截图后的提示文字，几秒后自动消失 */
   const [shotMsg, setShotMsg] = useState('');
@@ -1756,7 +1779,16 @@ export default function App() {
                  开/关只体现在 aria 与 title 上。 */
               className="func-key func-key-ime"
               onPointerDown={(e) => e.preventDefault()}
-              onClick={() => setImeOpen((v) => !v)}
+              onClick={() => {
+                /* 🔴 按**真实**可见性决定收起还是呼出 —— 不能盲翻 imeOpen（同安卓修法）：
+                   用户手动收起系统键盘后 imeOpen 仍是 true，第一下会被当成「收起」
+                   （看起来没反应）→ 要点两次。 */
+                if (imeVisible) {
+                  setImeOpen(false);
+                } else {
+                  setImeOpen(true);
+                }
+              }}
             >
               {/* 键盘 + 向上的箭头 = 「把键盘顶上来」。
                   箭头用 SVG 而不是文字符号：⌨ 之类的 emoji 在各家系统上

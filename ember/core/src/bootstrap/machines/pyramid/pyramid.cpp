@@ -267,6 +267,7 @@ constexpr std::string_view PYRAMID_STATE_MACHINE = "pyramid";
 std::vector<std::uint8_t> PyramidMachine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("PYRM"));
   out.text(std::string(PYRAMID_STATE_MACHINE));
   out.u8(static_cast<std::uint8_t>(board_.model()));
@@ -293,6 +294,7 @@ std::vector<std::uint8_t> PyramidMachine::saveState() const {
 
 void PyramidMachine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("PYRM"));
   if (in.text() != PYRAMID_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是金字塔学习机的存档");
   if (in.u8() != static_cast<std::uint8_t>(board_.model())) throw hw::StateReader::corrupt("主板型号（pec9588、pec586 或 pec9388）与存档不同");

@@ -1996,7 +1996,12 @@ input[type='range'] {
 
 .periph-printview canvas {
   display: block;
-  width: auto;
+  /* 🔴 2026-12-23 先生：「输出的打印纸应该跟进纸器的宽度一致」+ 更正：
+     「我的意思是让打印预览宽度跟打孔纸宽度一致，你不要又理解偏了哦」。
+     打孔纸 .printer-sheet 的宽度是它父容器（.printer-feed）的 70%，
+     所以这里也取 70% —— 预览纸宽度就与打孔纸一致（原来 width:auto 按位图固有尺寸
+     显示，比打孔纸宽）。 */
+  width: 70%;
   height: auto;
   max-width: 100%;
   max-height: 240px;

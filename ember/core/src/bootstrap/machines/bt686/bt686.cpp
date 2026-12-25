@@ -236,6 +236,7 @@ constexpr std::string_view BT686_STATE_MACHINE = "bt686";
 std::vector<std::uint8_t> Bt686Machine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("BT6M"));
   out.text(std::string(BT686_STATE_MACHINE));
   out.u8(static_cast<std::uint8_t>(board_.board()));
@@ -264,6 +265,7 @@ std::vector<std::uint8_t> Bt686Machine::saveState() const {
 
 void Bt686Machine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("BT6M"));
   if (in.text() != BT686_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是八通 BT-686 的存档");
   if (in.u8() != static_cast<std::uint8_t>(board_.board())) throw hw::StateReader::corrupt("八通的主板（旧主板还是新主板）与存档不同");
