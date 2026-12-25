@@ -140,13 +140,13 @@ Web 版未捕获 Pointer Lock 时，浏览器只能给**画面绝对坐标**，�
 
 ### 方式一：下载部署包（无需编译）
 
-到 [Releases](../../releases) 页下载最新版的 `ember-fc-<版本>-full.zip`，解压后通过任意 HTTP
+到 [Releases](../../releases) 页下载最新版的 `ember-web.zip`，解压后通过任意 HTTP
 服务器打开即可。包内已含编译好的 `.wasm` 与全部机型 ROM，不需要 Emscripten、不需要 Node.js。
 
 本地起个静态服务器最省事：
 
 ```bash
-unzip ember-fc-1.0.4-dist.zip -d ember-web
+unzip ember-web.zip -d ember-web
 cd ember-web
 npx serve .          # 或 python3 -m http.server 8080
 ```
