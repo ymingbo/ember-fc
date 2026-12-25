@@ -183,6 +183,7 @@ constexpr std::string_view APPLE2_STATE_MACHINE = "apple2";
 std::vector<std::uint8_t> Apple2Machine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("AP2M"));
   out.text(std::string(APPLE2_STATE_MACHINE));
   out.boolean(&bootProm_ == &apple2_prom::BOOT_16);
@@ -208,6 +209,7 @@ std::vector<std::uint8_t> Apple2Machine::saveState() const {
 
 void Apple2Machine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("AP2M"));
   if (in.text() != APPLE2_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是苹果 II 的存档");
   if (in.boolean() != (&bootProm_ == &apple2_prom::BOOT_16)) throw hw::StateReader::corrupt("主板型号（II 还是 II+）与存档不同");

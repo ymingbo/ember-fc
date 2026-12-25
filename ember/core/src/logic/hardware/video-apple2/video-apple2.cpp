@@ -104,8 +104,10 @@ void VideoApple2::loadState(hw::StateReader& in) {
   cycleInLine_ = in.i32();
   colorEnabled_ = in.boolean();
   frameCount_ = in.u64();
-  pixels_.resize(in.count(1U << 24U));
-  in.bytes({reinterpret_cast<std::uint8_t*>(pixels_.data()), pixels_.size() * sizeof(std::uint32_t)});
+  /* 🔴 2026-12-24 第三方审查 P1-9：原来是先 resize 再读字节 —— count() 只保证
+     数量不超上限，不保证文件真那么多字节，畸形存档能让进程先分配 64MB 再抛 corrupt。
+     改用 fillVector：先比 remaining() 再 resize。 */
+  in.fillVector(pixels_, 1U << 24U);
   in.bytes(hiresSignal_);
   hiresScanPos_ = in.i32();
   hiresPrevColor_ = in.u32();

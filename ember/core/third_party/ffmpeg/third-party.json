@@ -7,5 +7,7 @@
   "license": "LGPL-2.1-or-later",
   "licenseFile": "COPYING.LGPLv2.1",
   "homepage": "https://ffmpeg.org",
-  "usage": "把磁带的声音文件（m4a、mp3、wav 等）解码成原始采样：核心静态链接它的音频解码部分（解封装、解码、重采样），不含程序、滤镜、编码器、视频与网络；源码未修改，随仓库放在 source 目录，编译配置在 tools/ffmpeg，编译好的库在 lib 与 include；用户可以用 npm run ffmpeg:build 自行重新编译并替换"
+  "usage": "把磁带的声音文件（m4a、mp3、wav 等）解码成原始采样：核心静态链接它的音频解码部分（解封装、解码、重采样），不含程序、滤镜、编码器、视频与网络；源码未修改，随仓库放在 source 目录，编译配置在 tools/ffmpeg，编译好的库在 lib 与 include；用户可以用 npm run ffmpeg:build 自行重新编译并替换",
+  "derivation": "随仓库附完整源码（third_party/ffmpeg/source）与预编译库（lib、include）；源码未修改；重建脚本 tools/ffmpeg，构建配置已留档。静态链接音频解码部分（解封装、解码、重采样），不含程序、滤镜、编码器、视频、网络。",
+  "license-compat": "LGPL-2.1-or-later：静态链接，须保留许可证文本与版权声明，并提供可重新链接的源码（已随仓库提供源码与重建脚本）。组合分发的最终合规口径待法务确认。"
 }

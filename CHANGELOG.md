@@ -1,3 +1,54 @@
+# Ember FC v1.5.3
+
+## 稳定性与缺陷修复
+
+- **安卓 3D 电视黑屏（release 混淆后）**：R8 把 `GlProgram` 的 companion 静态方法
+  （`loadFromAssets` / `compile` / `ensureFragmentPrecision`）当作未用代码裁掉，
+  而 `TvRenderer` 仍按名字调用，7 个着色器一个都装不上，`TvRenderer.init()` 失败
+  → 3D 电视黑屏。`proguard-rules.pro` 补 `GlProgram` / `GlProgram$Companion` /
+  `TvRenderer` 的 keep。
+- **安卓渲染线程无限重启**：接棒分支（`released && surface.isValid`）未判
+  `rendering` / `modeChanged`，且 `runningMode` 置空后「模式不同」恒真 → 主动喊停
+  也再起新线程，死循环刷屏。补判据后恢复正常。
+- **安卓 3D 看门狗抢跑**：400ms 兜底看门狗不检查 `rebuilding`，会与已在进行的
+  重建抢线程；改为检查 `rebuilding`，兜底先复位再起线程。
+- **打印进纸器动效停不下来（裕兴老版 WPS / 小霸王 WPS）**：这两种 ROM 换页不发
+  `FF`，只靠空闲超时停在撕纸位，此时 `hasContent` 仍为 1，动效永不停。判据改为
+  `hasContent && !pageSaved()`（「已停在撕纸位且其后无新内容」即停），Web 与安卓一致。
+- **Web 打印走纸一顿一顿**：走纸推进原在 500ms 的 FPS 分支里且对位移做 10px 量化；
+  改为每帧连续推进（14px/s，70px 回绕），与安卓一致。
+
+## 安卓版发布配置与合规
+
+- **release 变体**：启用 R8 混淆 + 资源收缩，新增 `proguard-rules.pro`
+  保住 JNI / `MainActivity` / Compose / Kotlin 运行时需要的类与方法名；APK 体积
+  约缩小 31%。`allowBackup` 改为 `false`。
+- **签名**：新增 `signingConfigs.release`，读 `keystore.properties`（缺则回落 debug
+  签名）；`package-apk.py` 默认走 release 变体，`--release` 指正式包，两侧加防呆。
+- **Gradle Wrapper**：改用官方源 `services.gradle.org` 并加 `distributionSha256Sum`。
+- **许可与声明**：项目整体按 GPL-3.0 分发，新增 `NOTICE` 与 `THIRD_PARTY_NOTICES.md`
+  （由 `scripts/gen_third_party_notices.py` 汇总第三方组件许可）；
+  清理未使用代码与 import，抽取 `Modifier.skinBorder()`。
+
+## 第三方代码审核整改
+
+- 按第三方全栈审核报告整改（已修 30 项 / 未修 6 项，详见仓库内整改说明）：
+  - C API：`ember_save_state` 改 `std::malloc`（与 `ember_free` 配对）、
+    新增 `ember_get_create_error()`（创建失败返回 `nullptr`）、
+    新增 `ember_send_mouse_ex(..., hasPointer)`（保留原 `ember_send_mouse` 兼容）、
+    帧缓冲尺寸注释修正。
+  - 输入上限：ROM 8MB / 软盘 3MB / 磁带 50MB，超限直接拒绝并在 `lastError` 说明。
+  - 状态解码：`StateReader` 新增 `fillVector<T>`，畸形存档不再预分配。
+  - 安卓：`surfaceDestroyed` 不再 `recycle()` 位图（交渲染线程退出自回收）、
+    `JniStr` RAII 收 `GetStringUTFChars`、`nativePrinterGetPage` 容量不足不再谎报尺寸、
+    `to_vector` 捕获 `bad_alloc`、`TapeExport` 用 `fd.use{}`、`YuxingModem.protocol`
+    线程安全、`EglCore` 失败路径统一 `fail()`、`PeripheralPanels` 位图回收与轮询分档。
+  - 录像格式 v2：加入 `hasPointer` 显式字段，同时兼容读取 v1（按坐标反推）。
+  - 构建：两份 CMake 排除清单合一（`ember-core-sources.cmake`）；
+    `env.sh` 去绝对路径（按 `EMBER_EMSDK` / 相对路径解析）；`sourcemap` 默认关闭。
+
+---
+
 # Ember FC v1.5.2
 
 ## 输入修复

@@ -8,6 +8,7 @@
 
 #include <jni.h>
 #include <cstdint>
+#include <new>
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -126,15 +127,47 @@ inline EmberEmulator* emu(jlong handle) {
   return reinterpret_cast<EmberEmulator*>(handle);
 }
 
-/* jbyteArray -> std::vector 拷贝（镜像数据一次性传入，不需要零拷贝）。 */
+/* jbyteArray -> std::vector 拷贝（镜像数据一次性传入，不需要零拷贝）。
+ *
+ * 🔴 2026-12-24 第三方审查 P2-6：
+ *   · out->resize 可能抛 std::bad_alloc，异常穿过 JNI 边界就是 std::terminate；
+ *     这个函数正好拿来处理「用户选了 1.5MB 软盘镜像」这种大输入，最可能 OOM。
+ *   · GetByteArrayRegion 失败时返回值被丢弃 → out 里是零值数据，会被当有效 ROM 喂进核心。
+ */
 inline bool to_vector(JNIEnv* env, jbyteArray array, std::vector<std::uint8_t>* out) {
   if (array == nullptr) return false;
   const jsize size = env->GetArrayLength(array);
   if (size <= 0) return false;
-  out->resize(static_cast<std::size_t>(size));
+  try {
+    out->resize(static_cast<std::size_t>(size));
+  } catch (const std::bad_alloc&) {
+    return false;
+  }
   env->GetByteArrayRegion(array, 0, size, reinterpret_cast<jbyte*>(out->data()));
+  if (env->ExceptionCheck() != JNI_FALSE) {
+    env->ExceptionClear();
+    return false;
+  }
   return true;
 }
+
+/* 🔴 2026-12-24 第三方审查 P1-3：JNI 字符串的 RAII 包装。
+ *
+ * GetStringUTFChars 在 OOM 时返回 nullptr 并挂起 pending exception。原来 9 处
+ * 都没判空：null 当目录传下去（会静默退化到 /plugins）、对 null 调
+ * ReleaseStringUTFChars（未定义行为）。同一个文件里 nativeSetCrashLog 是正确的，
+ * 所以这只是漏了 —— 用这个包装一次补齐。 */
+struct JniStr {
+  JNIEnv* env;
+  jstring s;
+  const char* p;
+
+  JniStr(JNIEnv* e, jstring js) : env(e), s(js), p(js ? e->GetStringUTFChars(js, nullptr) : nullptr) {}
+  ~JniStr() { if (p != nullptr) env->ReleaseStringUTFChars(s, p); }
+  JniStr(const JniStr&) = delete;
+  JniStr& operator=(const JniStr&) = delete;
+  explicit operator bool() const { return p != nullptr; }
+};
 
 }  // namespace
 
@@ -162,15 +195,23 @@ Java_com_ymingbo_ember_EmberNative_nativeSetCrashLog(JNIEnv* env, jobject, jstri
 
 JNIEXPORT jlong JNICALL
 Java_com_ymingbo_ember_EmberNative_nativeCreate(JNIEnv* env, jobject, jstring pluginDirectory) {
-  const char* directory = env->GetStringUTFChars(pluginDirectory, nullptr);
-  EmberEmulator* emu = ember_create_with_plugin_dir(directory);
-  env->ReleaseStringUTFChars(pluginDirectory, directory);
-  return reinterpret_cast<jlong>(emu);
+  JniStr directory(env, pluginDirectory);
+  /* 字符串拿不到（OOM）→ 没有插件目录，用默认路径创建，别把 null 传下去。 */
+  /* P1-5：创建失败时 ember_create_with_plugin_dir 返回 nullptr（以前返回半成品），
+     这里如实转成 0 句柄；Kotlin 侧 createInstance() 已按 handle == 0L 处理。 */
+  EmberEmulator* emu = ember_create_with_plugin_dir(directory ? directory.p : nullptr);
+  return reinterpret_cast<jlong>(emu);   // nullptr → 0L
 }
 
 JNIEXPORT void JNICALL
 Java_com_ymingbo_ember_EmberNative_nativeDestroy(JNIEnv*, jobject, jlong handle) {
   ember_destroy(emu(handle));
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_ymingbo_ember_EmberNative_nativeCreateError(JNIEnv* env, jobject) {
+  const char* message = ember_get_create_error();
+  return env->NewStringUTF(message ? message : "");
 }
 
 JNIEXPORT jstring JNICALL
@@ -186,10 +227,9 @@ Java_com_ymingbo_ember_EmberNative_nativeLoadRomAsMachine(JNIEnv* env, jobject, 
                                                           jbyteArray rom, jstring machine) {
   std::vector<std::uint8_t> data;
   if (!to_vector(env, rom, &data)) return -1;
-  const char* name = env->GetStringUTFChars(machine, nullptr);
-  const jint result = ember_load_rom_as_machine(emu(handle), data.data(), data.size(), name);
-  env->ReleaseStringUTFChars(machine, name);
-  return result;
+  JniStr name(env, machine);
+  if (!name) return -1;
+  return ember_load_rom_as_machine(emu(handle), data.data(), data.size(), name.p);
 }
 
 /* FC 卡带模式：核心按 mapper 号 + PRG 大小自动分流机型。 */
@@ -251,10 +291,9 @@ Java_com_ymingbo_ember_EmberNative_nativeHasKeyboard(JNIEnv*, jobject, jlong han
 
 JNIEXPORT jint JNICALL
 Java_com_ymingbo_ember_EmberNative_nativeCheatAddGameGenie(JNIEnv* env, jobject, jlong handle, jstring code) {
-  const char* text = env->GetStringUTFChars(code, nullptr);
-  const int result = ember_cheat_add_game_genie(emu(handle), text);
-  env->ReleaseStringUTFChars(code, text);
-  return result;
+  JniStr text(env, code);
+  if (!text) return -1;
+  return ember_cheat_add_game_genie(emu(handle), text.p);
 }
 
 JNIEXPORT void JNICALL
@@ -289,18 +328,14 @@ Java_com_ymingbo_ember_EmberNative_nativeListSlots(JNIEnv* env, jobject, jlong h
 
 JNIEXPORT jint JNICALL
 Java_com_ymingbo_ember_EmberNative_nativeInsertCard(JNIEnv* env, jobject, jlong handle, jint slot, jstring card) {
-  const char* text = card ? env->GetStringUTFChars(card, nullptr) : nullptr;
-  const int result = ember_insert_card(emu(handle), slot, text, nullptr);
-  if (text) env->ReleaseStringUTFChars(card, text);
-  return result;
+  JniStr text(env, card);
+  return ember_insert_card(emu(handle), slot, text ? text.p : nullptr, nullptr);
 }
 
 JNIEXPORT jint JNICALL
 Java_com_ymingbo_ember_EmberNative_nativeInsertCardFile(JNIEnv* env, jobject, jlong handle, jint slot, jstring file) {
-  const char* text = file ? env->GetStringUTFChars(file, nullptr) : nullptr;
-  const int result = ember_insert_card(emu(handle), slot, nullptr, text);
-  if (text) env->ReleaseStringUTFChars(file, text);
-  return result;
+  JniStr text(env, file);
+  return ember_insert_card(emu(handle), slot, nullptr, text ? text.p : nullptr);
 }
 
 JNIEXPORT jint JNICALL
@@ -321,10 +356,9 @@ Java_com_ymingbo_ember_EmberNative_nativeImportCardRom(JNIEnv* env, jobject, jlo
   if (size <= 0) return -1;
   std::vector<uint8_t> bytes(static_cast<size_t>(size));
   env->GetByteArrayRegion(data, 0, size, reinterpret_cast<jbyte*>(bytes.data()));
-  const char* name = env->GetStringUTFChars(fileName, nullptr);
-  const int result = ember_import_card_rom(emu(handle), name, bytes.data(), bytes.size());
-  env->ReleaseStringUTFChars(fileName, name);
-  return result;
+  JniStr name(env, fileName);
+  if (!name) return -1;
+  return ember_import_card_rom(emu(handle), name.p, bytes.data(), bytes.size());
 }
 
 JNIEXPORT jint JNICALL
@@ -384,10 +418,9 @@ Java_com_ymingbo_ember_EmberNative_nativeCopyFramebuffer(JNIEnv* env, jobject, j
 JNIEXPORT jint JNICALL
 Java_com_ymingbo_ember_EmberNative_nativeSendKey(JNIEnv* env, jobject, jlong handle,
                                                  jstring code, jboolean down) {
-  const char* key = env->GetStringUTFChars(code, nullptr);
-  const jint result = ember_send_key(emu(handle), key, down ? 1 : 0);
-  env->ReleaseStringUTFChars(code, key);
-  return result;
+  JniStr key(env, code);
+  if (!key) return -1;
+  return ember_send_key(emu(handle), key.p, down ? 1 : 0);
 }
 
 /* kind: 0 移动 1 按下 2 抬起 3 滚轮 4 离开；未捕获时 x/y 为绝对坐标，捕获时传 -1 并用 dx/dy。 */
@@ -423,10 +456,12 @@ Java_com_ymingbo_ember_EmberNative_nativePadPortCount(JNIEnv*, jobject, jlong ha
 JNIEXPORT jint JNICALL
 Java_com_ymingbo_ember_EmberNative_nativeSendMouse(JNIEnv*, jobject, jlong handle, jint kind,
                                                    jint x, jint y, jint dx, jint dy, jint buttons,
-                                                   jint wheel) {
-  return ember_send_mouse(emu(handle), kind, static_cast<double>(x), static_cast<double>(y),
-                          static_cast<double>(dx), static_cast<double>(dy),
-                          static_cast<std::uint8_t>(buttons), static_cast<double>(wheel));
+                                                   jint wheel, jint hasPointer) {
+  /* P3-11：hasPointer 由上层显式给，走 _ex 版本，不再按 x/y 反推。 */
+  return ember_send_mouse_ex(emu(handle), kind, static_cast<double>(x), static_cast<double>(y),
+                             static_cast<double>(dx), static_cast<double>(dy),
+                             static_cast<std::uint8_t>(buttons), static_cast<double>(wheel),
+                             hasPointer != 0 ? 1 : 0);
 }
 
 JNIEXPORT void JNICALL
@@ -447,11 +482,9 @@ Java_com_ymingbo_ember_EmberNative_nativeFloppyInsert(JNIEnv* env, jobject, jlon
                                                       jboolean writeProtected, jstring name) {
   std::vector<std::uint8_t> data;
   if (!to_vector(env, image, &data)) return -1;
-  const char* label = env->GetStringUTFChars(name, nullptr);
-  const jint result = ember_floppy_insert(emu(handle), static_cast<unsigned>(index), data.data(),
-                                          data.size(), writeProtected ? 1 : 0, label);
-  env->ReleaseStringUTFChars(name, label);
-  return result;
+  JniStr label(env, name);
+  return ember_floppy_insert(emu(handle), static_cast<unsigned>(index), data.data(),
+                             data.size(), writeProtected ? 1 : 0, label ? label.p : nullptr);
 }
 
 JNIEXPORT jint JNICALL
@@ -583,7 +616,7 @@ Java_com_ymingbo_ember_EmberNative_nativeSaveState(JNIEnv* env, jobject, jlong h
     env->SetByteArrayRegion(out, 0, static_cast<jsize>(size),
                             reinterpret_cast<const jbyte*>(data));
   }
-  delete[] data;   // 核心用 new uint8_t[] 分配
+  ember_free(data);   // 与 ember_save_state 的 std::malloc 配对（第三方审查 P0-1）
   return out;
 }
 
@@ -661,12 +694,30 @@ Java_com_ymingbo_ember_EmberNative_nativePrinterGetPage(JNIEnv* env, jobject, jl
   if (index < 0) return nullptr;
   const std::uint8_t* page = ember_printer_get_page(emu(handle), index, &width, &height, &size);
   if (page == nullptr || size == 0) return nullptr;
-  if (out != nullptr && env->GetArrayLength(out) >= static_cast<jsize>(size)) {
+
+  /* 🔴 2026-12-24 第三方审查 P1-4（2026-12-25 修正）：
+   * 原来跳过 SetByteArrayRegion 却照样返回 [w,h,size] —— 调用方以为 out 里已经有
+   * size 字节，实际一个字节都没写。当时改成「容量不足就返回 [0,0,0]」，
+   * 本意是对了，但把**尺寸信息**也一起丢了：Kotlin 侧 readPrinterPage 先用
+   * ByteArray(0) 探针拿尺寸（宽高 size），再按 size 分配数组取内容 ——
+   * 探针永远 fits=false → 永远拿到 [0,0,0] → return null
+   * → 打印预览页直接显示「无法读取打印页」（先生实测 v178）。
+   *
+   * 正确的语义：宽高 size 是**真实元信息**，与「有没有拷进 out」无关，
+   * 任何时候都如实返回；「没拷贝」这件事由调用方按 `out.length < size`
+   * 判断（Kotlin 侧已加该判断）。 */
+  const bool fits = out != nullptr && env->GetArrayLength(out) >= static_cast<jsize>(size);
+  if (fits) {
     env->SetByteArrayRegion(out, 0, static_cast<jsize>(size),
                             reinterpret_cast<const jbyte*>(page));
   }
   jintArray result = env->NewIntArray(3);
-  jint values[3] = {static_cast<jint>(width), static_cast<jint>(height), static_cast<jint>(size)};
+  if (result == nullptr) return nullptr;   // 分配失败：异常已挂起，别解引用 null
+  jint values[3] = {
+      static_cast<jint>(width),
+      static_cast<jint>(height),
+      static_cast<jint>(size),
+  };
   env->SetIntArrayRegion(result, 0, 3, values);
   return result;
 }

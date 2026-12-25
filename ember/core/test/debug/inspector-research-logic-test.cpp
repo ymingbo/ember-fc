@@ -172,6 +172,49 @@ TEST(MovieFile, EveryKindOfRecordSurvivesEncodingAndDecoding) {
   EXPECT_EQ(gamepad->id, "Pad (Vendor 1)");
 }
 
+/* P2-13：v1 老录像（mouse 记录里没有 hasPointer 字段）照样能读，
+   且按 v1 语义回推 hasPointer（带坐标=true、-1 哨兵=false）。 */
+TEST(MovieFile, LegacyV1MouseRecordsStillDecodeWithInferredHasPointer) {
+  const std::string text = R"({"format":"ember-movie","version":1,"frames":10,"events":[
+    {"f":1,"kind":"mouse","action":"move","x":10,"y":20,"dx":1,"dy":0,"buttons":0,"wheel":0},
+    {"f":2,"kind":"mouse","action":"move","x":-1,"y":-1,"dx":3,"dy":0,"buttons":0,"wheel":0}]})";
+  const ember::infra::inspector::JsonMovieCodec codec;
+  const auto decoded = codec.decode(std::vector<std::uint8_t>(text.begin(), text.end()));
+  ASSERT_EQ(decoded.events.size(), 2u);
+  const auto* first = std::get_if<hw::MouseInput>(&decoded.events[0].input);
+  ASSERT_NE(first, nullptr);
+  EXPECT_TRUE(first->hasPointer);
+  const auto* second = std::get_if<hw::MouseInput>(&decoded.events[1].input);
+  ASSERT_NE(second, nullptr);
+  EXPECT_FALSE(second->hasPointer);
+}
+
+/* v2 往返：hasPointer 两个取值都要原样保留（写 v2、读 v2）。 */
+TEST(MovieFile, V2RoundTripKeepsHasPointer) {
+  rt::MovieData movie;
+  movie.frames = 5;
+  for (bool pointer : {true, false}) {
+    rt::MovieEvent event;
+    event.frame = pointer ? 1 : 2;
+    hw::MouseInput mouse;
+    mouse.kind = hw::MouseKind::Move;
+    mouse.x = pointer ? 10.5 : -1.0;
+    mouse.y = pointer ? 20.25 : -1.0;
+    mouse.hasPointer = pointer;
+    event.input = mouse;
+    movie.events.push_back(event);
+  }
+  const ember::infra::inspector::JsonMovieCodec codec;
+  const auto decoded = codec.decode(codec.encode(movie));
+  ASSERT_EQ(decoded.events.size(), 2u);
+  const auto* first = std::get_if<hw::MouseInput>(&decoded.events[0].input);
+  const auto* second = std::get_if<hw::MouseInput>(&decoded.events[1].input);
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  EXPECT_TRUE(first->hasPointer);
+  EXPECT_FALSE(second->hasPointer);
+}
+
 TEST(MovieFile, DecodingSortsTheRecordsByFrameKeepingTheFileOrderWithinAFrame) {
   const std::string text = R"({"format":"ember-movie","version":1,"frames":10,"events":[
     {"f":4,"kind":"key","code":"KeyB","down":true},
@@ -189,7 +232,7 @@ TEST(MovieFile, ABrokenFileIsRejectedWithTheInvalidMovieCode) {
   const std::vector<std::string> broken = {
       "不是 JSON",
       R"({"format":"other","version":1,"frames":1,"events":[]})",
-      R"({"format":"ember-movie","version":2,"frames":1,"events":[]})",
+      R"({"format":"ember-movie","version":3,"frames":1,"events":[]})",
       R"({"format":"ember-movie","version":1,"events":[]})",
       R"({"format":"ember-movie","version":1,"frames":1,"events":[{"kind":"key","code":"A","down":true}]})",
       R"({"format":"ember-movie","version":1,"frames":1,"events":[{"f":0,"kind":"dance"}]})",

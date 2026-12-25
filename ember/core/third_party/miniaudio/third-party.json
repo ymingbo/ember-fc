@@ -7,5 +7,7 @@
   "license": "Public Domain or MIT-0",
   "licenseFile": "LICENSE",
   "homepage": "https://miniaud.io",
-  "usage": "系统声音输出（单头文件；只编译播放设备部分，不含解码、编码与引擎）"
+  "usage": "系统声音输出（单头文件；只编译播放设备部分，不含解码、编码与引擎）",
+  "derivation": "单头文件 + 实现文件随附在 third_party/miniaudio（miniaudio.h、miniaudio-impl.c）；只编译播放设备部分（不含解码、编码、引擎）。",
+  "license-compat": "Public Domain 或 MIT-0（二选一）：无附加义务；按项目选择其一即可。"
 }

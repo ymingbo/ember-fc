@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 # ------------------------------------------------------------------------
 # 名称：package-apk.py
-# 说明：把安卓 debug 构建产物按统一命名规范复制到输出目录。
-# 用法：python3 scripts/package-apk.py [输出目录]
+# 说明：把安卓 release 变体构建产物按统一命名规范复制到输出目录。
+# 用法：python3 scripts/package-apk.py [输出目录] [--release|--debug]
+#   默认（无 --release）：release 变体 + 测试版号（须 EMBER_TEST=1 构建）
+#   --release：正式包（release 变体，BUILD_RELEASE=1）
+#   --debug：退路，用 debug 变体的 APK（排查混淆问题时用）
 #
 #   默认输出到项目根的 dist-packages/ 目录。
 #
@@ -29,7 +32,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent          # ember-android/
 GRADLE = ROOT / "app" / "build.gradle"
-APK = ROOT / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+APK_DEBUG = ROOT / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk"
+APK_RELEASE = ROOT / "app" / "build" / "outputs" / "apk" / "release" / "app-release.apk"
+# 默认用 debug（本地测试包）；--release 时用 release 变体（P1-8）。
 
 
 def read_gradle_versions() -> tuple[str, int]:
@@ -42,35 +47,61 @@ def read_gradle_versions() -> tuple[str, int]:
     return name_m.group(1), int(code_m.group(1))
 
 
-def read_build_release() -> str | None:
+def read_build_release(variant: str = "debug") -> str | None:
     """读生成的 BuildConfig.java 里的 BUILD_RELEASE 值（正式发布标志）。
     None 表示找不到（老构建产物没有该字段）。"""
-    bc = ROOT / "app" / "build" / "generated" / "source" / "buildConfig" / "debug" / "com" / "ymingbo" / "ember" / "BuildConfig.java"
+    bc = (ROOT / "app" / "build" / "generated" / "source" / "buildConfig"
+          / variant / "com" / "ymingbo" / "ember" / "BuildConfig.java")
     if not bc.is_file():
         return None
     m = re.search(r'BUILD_RELEASE\s*=\s*"([^"]*)"', bc.read_text(encoding="utf-8"))
     return m.group(1) if m else None
 
 
+def read_build_type() -> str | None:
+    """读 BuildConfig.java 里的 BUILD_TYPE（debug/release）。"""
+    bc = (ROOT / "app" / "build" / "generated" / "source" / "buildConfig"
+          / "release" / "com" / "ymingbo" / "ember" / "BuildConfig.java")
+    if not bc.is_file():
+        return None
+    m = re.search(r'BUILD_TYPE\s*=\s*"([^"]*)"', bc.read_text(encoding="utf-8"))
+    return m.group(1) if m else None
+
+
 def main() -> None:
-    if not APK.is_file():
+    # P1-8（2026-12-24 先生拍板：改用 release 变体 + 接受混淆）：
+    # 从此 APK 一律来自 release 变体（有签名配置、走 R8 混淆）。
+    #   --release  → 正式包（BUILD_RELEASE=1，不带 -test 后缀）
+    #   无参数     → 测试包（BUILD_RELEASE=0，带 -test-vN 后缀）；
+    #                构建时用 `EMBER_TEST=1 ./gradlew assembleRelease`
+    # --debug 仅作为退路保留（真机排查混淆问题时用）。
+    is_release = "--release" in sys.argv
+    use_debug_variant = "--debug" in sys.argv
+    variant = "debug" if use_debug_variant else "release"
+    apk = APK_DEBUG if use_debug_variant else APK_RELEASE
+    if not apk.is_file():
         sys.exit(
-            f"错误：{APK} 不存在。\n"
-            "请先构建：cd ember-android && ./gradlew assembleDebug"
+            f"错误：{apk} 不存在。\n"
+            f"请先构建：cd ember-android && ./gradlew "
+            f"{'assembleDebug' if use_debug_variant else 'assembleRelease'}"
         )
 
     version_name, version_code = read_gradle_versions()
 
     # 开发/测试包带上 v 号；正式包不带（先生 2026-12-22 定的规范）。
-    is_release = "--release" in sys.argv
-    # 防呆（2026-12-23）：正式包必须是 EMBER_RELEASE=1 构建的，
-    # 否则关于框里显示的版本号还带 -test-v 后缀（先生已反馈过一次）。
-    build_release = read_build_release()
+    # 防呆：正式包必须是 BUILD_RELEASE="1" 构建的（否则关于框显示测试版号）；
+    # 测试包（release 变体）必须是 BUILD_RELEASE="0"（EMBER_TEST=1 构建）。
+    build_release = read_build_release(variant)
     if is_release and build_release != "1":
         sys.exit(
             "错误：当前 APK 不是正式构建（BuildConfig.BUILD_RELEASE=%r），关于框会带测试后缀。\n"
-            "请用正式标志重建：EMBER_RELEASE=1 ./gradlew assembleDebug && "
+            "请用正式标志重建：./gradlew assembleRelease && "
             "python3 scripts/package-apk.py --release" % (build_release,)
+        )
+    if not is_release and not use_debug_variant and build_release != "0":
+        sys.exit(
+            "错误：当前 APK 是正式构建（BuildConfig.BUILD_RELEASE=%r），测试包需带测试版号。\n"
+            "请用测试标志重建：EMBER_TEST=1 ./gradlew assembleRelease" % (build_release,)
         )
     if is_release:
         out_name = f"EmberFC-android-v{version_name}.apk"
@@ -88,7 +119,7 @@ def main() -> None:
     out = out_dir / out_name
     if out.exists():
         out.unlink()
-    shutil.copy2(APK, out)
+    shutil.copy2(apk, out)
 
     size = out.stat().st_size
     digest = hashlib.sha256(out.read_bytes()).hexdigest()

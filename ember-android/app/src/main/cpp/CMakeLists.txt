@@ -45,39 +45,13 @@ file(GLOB_RECURSE EMBER_CORE_SOURCES CONFIGURE_DEPENDS ${EMBER_CORE}/src/*.cpp)
 list(FILTER EMBER_CORE_SOURCES EXCLUDE REGEX "-win\\.cpp$")
 list(FILTER EMBER_CORE_SOURCES EXCLUDE REGEX "-mac\\.cpp$")
 
-# 与 Web 版一致的排除清单（ember-web/CMakeLists.txt 73-117 行）：安卓同样直接用
-# Machine 层，不编桌面端装配层。桌面端专有实现（FFmpeg 磁带解码、TCP/WebSocket
-# 服务端、线程池、调试服务、媒体管理器、后台模拟线程、声卡采集）不参与。
-#   例外：miniaudio-output 不排除——安卓用 miniaudio 的 AAudio 后端做音频输出
-#   （Web 版用 Web Audio API，所以 Web 排除它）。
+# 共同排除清单定义在 ember/core/cmake/ember-core-sources.cmake（P3-9）。
+# 安卓的差异：保留 miniaudio-output.cpp（用 miniaudio 的 AAudio 后端做音频输出），
+# 所以 EMBER_ANDROID_EXTRA_EXCLUDED_SOURCES 目前为空。
+include(${EMBER_CORE}/cmake/ember-core-sources.cmake)
 set(EMBER_ANDROID_EXCLUDED_SOURCES
-  ${EMBER_CORE}/src/platform/audio/miniaudio-capture.cpp
-  ${EMBER_CORE}/src/platform/audio/miniaudio-device-id.hpp
-  ${EMBER_CORE}/src/platform/audio/audio-capture-open.cpp
-  ${EMBER_CORE}/src/platform/audio/audio-device-list.cpp
-  ${EMBER_CORE}/src/platform/audio/audio-endpoints.cpp
-  ${EMBER_CORE}/src/platform/audio/process-loopback-capture.cpp
-  ${EMBER_CORE}/src/infra/devices/capture-tape-source.cpp
-  ${EMBER_CORE}/src/infra/devices/platform-audio-device-catalog.cpp
-  ${EMBER_CORE}/src/infra/devices/playback-tape-sink.cpp
-  ${EMBER_CORE}/src/infra/devices/json-attachment-store.cpp
-  ${EMBER_CORE}/src/bootstrap/modules/devices.cpp
-  ${EMBER_CORE}/src/infra/media/disk-tape-store.cpp
-  ${EMBER_CORE}/src/infra/output/debug-text-file-writer.cpp
-  ${EMBER_CORE}/src/platform/network/tcp-socket.cpp
-  ${EMBER_CORE}/src/platform/network/websocket.cpp
-  ${EMBER_CORE}/src/platform/threading/thread-pool.cpp
-  ${EMBER_CORE}/src/infra/debug/debug-host.cpp
-  ${EMBER_CORE}/src/infra/debug/debug-server.cpp
-  ${EMBER_CORE}/src/infra/debug/debug-session.cpp
-  ${EMBER_CORE}/src/logic/media/media-manager.cpp
-  ${EMBER_CORE}/src/logic/runtime/simulation-runtime.cpp
-  ${EMBER_CORE}/src/bootstrap/core.cpp
-  ${EMBER_CORE}/src/bootstrap/module-list.cpp
-  ${EMBER_CORE}/src/bootstrap/modules/output.cpp
-  ${EMBER_CORE}/src/bootstrap/modules/media.cpp
-  ${EMBER_CORE}/src/bootstrap/modules/debug.cpp
-  ${EMBER_CORE}/src/bootstrap/modules/runtime.cpp)
+  ${EMBER_COMMON_EXCLUDED_SOURCES}
+  ${EMBER_ANDROID_EXTRA_EXCLUDED_SOURCES})
 list(REMOVE_ITEM EMBER_CORE_SOURCES ${EMBER_ANDROID_EXCLUDED_SOURCES})
 
 # miniaudio：只编译播放设备部分（与 core/CMakeLists.txt 一致），安卓走 AAudio。

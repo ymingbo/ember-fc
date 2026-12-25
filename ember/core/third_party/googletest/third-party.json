@@ -8,5 +8,7 @@
   "licenseFile": "LICENSE",
   "homepage": "https://github.com/google/googletest",
   "usage": "C++ 测试，只在构建测试时编译",
-  "bundled": false
+  "bundled": false,
+  "derivation": "测试框架，源码随附在 third_party/googletest；只用于构建测试，不进入发布的二进制。",
+  "license-compat": "BSD-3-Clause：保留版权声明与许可文本即可（已在 LICENSE 中）。"
 }

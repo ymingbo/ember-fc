@@ -175,6 +175,7 @@ constexpr std::string_view CEC_STATE_MACHINE = "cec";
 std::vector<std::uint8_t> CecMachine::saveState() const {
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("CECM"));
   out.text(std::string(CEC_STATE_MACHINE));
   out.i64(scheduler_.now());
@@ -199,6 +200,7 @@ std::vector<std::uint8_t> CecMachine::saveState() const {
 
 void CecMachine::loadState(std::span<const std::uint8_t> state) {
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("CECM"));
   if (in.text() != CEC_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是中华学习机的存档");
   const hw::MasterTime now = in.i64();

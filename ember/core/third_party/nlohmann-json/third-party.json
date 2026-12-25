@@ -7,5 +7,7 @@
   "license": "MIT",
   "licenseFile": "LICENSE.MIT",
   "homepage": "https://github.com/nlohmann/json",
-  "usage": "JSON 读写（单头文件）"
+  "usage": "JSON 读写（单头文件）",
+  "derivation": "单头文件随附在 third_party/nlohmann-json/include；用于 JSON 读写。",
+  "license-compat": "MIT：保留版权声明与许可文本即可。"
 }

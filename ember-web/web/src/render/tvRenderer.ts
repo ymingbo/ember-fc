@@ -2271,6 +2271,11 @@ export function createTvRenderer(canvas: HTMLCanvasElement): TvRenderer | null {
         gl.deleteFramebuffer(f.fb);
       }
       for (const p of [screenProg, tvProg, dsProg, combineProg]) gl.deleteProgram(p);
+      /* 🔴 2026-12-24 第三方审查 P2-8：这两个顶点缓冲以前没删 ——
+         每次切换机型 / resize 重建上下文就泄漏一份。Android 侧 TvRenderer.release()
+         是正确 glDeleteBuffers 了的，两端要对齐。 */
+      gl.deleteBuffer(quadPos);
+      gl.deleteBuffer(quadUV);
     },
   };
 }

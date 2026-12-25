@@ -264,6 +264,23 @@ struct EmberEmulator {
 
 namespace {
 
+/* 🔴 2026-12-24 二手审查 P2-2：加载输入的大小上限（先生定：软盘 3M、ROM 8M、磁带 50M，
+ *   超限直接报错拒绝）。取值依据（2026-12-24 实测）：现有软盘镜像 1,474,560 字节、
+ *   最大 ROM 2,097,152 字节；磁带按 96kHz 单声道 16 位 PCM（约 192KB/秒）算 50 MB ≈ 4 分 33 秒。
+ *
+ * 原来三个加载入口对 size 不做任何上限检查，调用方传超大 buffer 就会按 size 分配 vector。
+ * 现在各自在进入实现前查一次，超限返回 -1 并在 lastError 里写明拒绝原因。 */
+constexpr size_t kMaxRomBytes = 8u * 1024u * 1024u;
+constexpr size_t kMaxFloppyBytes = 3u * 1024u * 1024u;
+constexpr size_t kMaxTapeBytes = 50u * 1024u * 1024u;
+
+/* 超限时给 lastError 写一句可读的原因（调用方/前端能直接展示）。 */
+void rejectOversize(EmberEmulator* emu, const char* what, size_t size, size_t limit) {
+  if (!emu) return;
+  emu->lastError = std::string(what) + " 过大：" + std::to_string(size) + " 字节，上限 " +
+                   std::to_string(limit) + " 字节";
+}
+
 template <typename F>
 int catchAll(EmberEmulator* emu, F&& fn) {
   try {
@@ -278,6 +295,31 @@ int catchAll(EmberEmulator* emu, F&& fn) {
   } catch (...) {
     emu->lastError = "Unknown error";
     return 3;
+  }
+}
+
+/* 🔴 2026-12-24 第三方审查 P2-7：带返回值的 catchAll。
+ *
+ * 外设接口（软驱、打印机）的返回值有各自语义（如 -2 = 无此驱动器），
+ * 不能直接用 catchAll 的 0/1/2/3。这个模板把「调用」包进 try，
+ * 出异常时记 lastError 并返回调用方给的兜底值（通常是 -1 / -2 / 0 / nullptr）。
+ *
+ * 为什么必须包：drive->insertImage 会重新 assign 整个磁盘数组（最大 2.88MB）、
+ * exportImage 会 resize 同等大小 vector —— std::bad_alloc 在 Android 上真实可能，
+ * 而异常一旦穿过 JNI 边界就是 std::terminate。 */
+template <typename R, typename F>
+R catchOr(EmberEmulator* emu, R fallback, F&& fn) {
+  try {
+    return fn();
+  } catch (const ember::shared::CoreError& e) {
+    emu->lastError = std::string("CoreError: ") + e.what() + " (" + std::string(e.code()) + ")";
+    return fallback;
+  } catch (const std::exception& e) {
+    emu->lastError = std::string("Exception: ") + e.what();
+    return fallback;
+  } catch (...) {
+    emu->lastError = "Unknown error";
+    return fallback;
   }
 }
 
@@ -500,7 +542,13 @@ void reassembleMachine(EmberEmulator* emu) {
 
 }  // namespace
 
+/* 创建失败时的错误文案：对象都 delete 掉了，lastError 挂在对象上的旧做法没法传出去，
+   只能留一份静态字符串给调用方（wasm/JNI）读。成功时为 empty。 */
+static std::string g_createError;
+
 extern "C" {
+
+const char* ember_get_create_error() { return g_createError.empty() ? nullptr : g_createError.c_str(); }
 
 EmberEmulator* ember_create(void) { return ember_create_with_plugin_dir(nullptr); }
 
@@ -549,13 +597,23 @@ EmberEmulator* ember_create_with_plugin_dir(const char* pluginDirectory) {
 
     return emu;
   } catch (const std::exception& e) {
+    /* 🔴 2026-12-24 二手审查 P1-5：创建失败必须返回 nullptr，不能再把半成品返回给调用方。
+     *
+     * 原来 catch 里只写 lastError 就 return emu —— 调用方拿到一个「创建失败」的对象，
+     * 还得靠后续每个接口单独判空才不崩；而且 lastError 挂在那个对象上，对象一销毁就没了。
+     * 现在失败就 delete 掉返回 nullptr，调用方（wasm_bindings / JNI）按空句柄处理。 */
     emu->lastError = std::string("Failed to create emulator: ") + e.what();
-    return emu;
+    g_createError = emu->lastError;
+    delete emu;
+    return nullptr;
   } catch (...) {
     emu->lastError = "Failed to create emulator: unknown error";
-    return emu;
+    g_createError = emu->lastError;
+    delete emu;
+    return nullptr;
   }
 }
+
 
 void ember_destroy(EmberEmulator* emu) {
   if (!emu) return;
@@ -602,6 +660,11 @@ int ember_load_rom_as_machine(EmberEmulator* emu, const uint8_t* data, size_t si
     if (emu) emu->lastError = "Invalid parameters";
     return -1;
   }
+  /* P2-2：整机 ROM 上限 8 MB */
+  if (size > kMaxRomBytes) {
+    rejectOversize(emu, "ROM 文件", size, kMaxRomBytes);
+    return -1;
+  }
 
   return catchAll(emu, [&]() {
     if (emu->machine && emu->machine->isPoweredOn()) {
@@ -640,6 +703,11 @@ int ember_load_rom_as_machine(EmberEmulator* emu, const uint8_t* data, size_t si
 int ember_load_rom(EmberEmulator* emu, const uint8_t* data, size_t size) {
   if (!emu || !data || size == 0) {
     if (emu) emu->lastError = "Invalid parameters";
+    return -1;
+  }
+  /* P2-2：卡带 ROM（iNES 文件）上限 8 MB */
+  if (size > kMaxRomBytes) {
+    rejectOversize(emu, "ROM 文件", size, kMaxRomBytes);
     return -1;
   }
 
@@ -1054,8 +1122,19 @@ int ember_import_card_rom(EmberEmulator* emu, const char* fileName, const uint8_
 // 鼠标
 // ============================================================================
 
-int ember_send_mouse(EmberEmulator* emu, int kind, double x, double y,
-                     double dx, double dy, uint8_t buttons, double wheel) {
+/* 🔴 2026-12-24 二手审查 P3-11：hasPointer 必须由调用方显式传，不再从坐标反推。
+ *
+ * 旧写法 mouse.hasPointer = (x >= 0 && y >= 0) 有两个问题：
+ *   ①「两套真相」——前端已经知道自己有没有 Pointer Lock（有没有绝对坐标），
+ *      边界层却又拿 x/y 数值猜了一遍；哨兵值 -1 一旦变（比如将来用 NaN），
+ *      这里就悄悄跟着错。
+ *   ② x/y 本身合法取值里就有 0（画面左上角），反推判据和上游默认值撞车。
+ *
+ * 现在 _ex 版本把 hasPointer 作为参数传进来；旧的 ember_send_mouse 保留原签名，
+ * 继续按老的 x >= 0 反推（只服务尚未迁移的调用方，行为与原实现逐字一致）。 */
+int ember_send_mouse_ex(EmberEmulator* emu, int kind, double x, double y,
+                        double dx, double dy, uint8_t buttons, double wheel,
+                        int hasPointer) {
   if (!emu || !emu->machine) return -1;
   return catchAll(emu, [&]() {
     ember::contracts::hardware::MouseInput mouse;
@@ -1069,11 +1148,7 @@ int ember_send_mouse(EmberEmulator* emu, int kind, double x, double y,
     }
     mouse.x = x;
     mouse.y = y;
-    /* 【Web 移植补丁】x = -1 是 Web 端约定的「本轮没有绝对坐标」哨兵值：
-       捕获了 Pointer Lock 时前端只报位移（movementX/movementY），拿不到页面坐标。
-       这里把它翻译成 hasPointer —— 核心侧只看这个标志，
-       不去猜 x/y 的数值（上游默认值就是 0，画面左上角 (0,0) 又是合法坐标，数值分不开）。 */
-    mouse.hasPointer = (x >= 0 && y >= 0);
+    mouse.hasPointer = (hasPointer != 0);
     mouse.packetMotion = true;
     mouse.dx = dx;
     mouse.dy = dy;
@@ -1081,6 +1156,12 @@ int ember_send_mouse(EmberEmulator* emu, int kind, double x, double y,
     mouse.wheel = wheel;
     emu->machine->input(ember::contracts::hardware::InputEvent{mouse});
   });
+}
+
+int ember_send_mouse(EmberEmulator* emu, int kind, double x, double y,
+                     double dx, double dy, uint8_t buttons, double wheel) {
+  /* 兼容旧签名：x = -1 是 Web 端「本轮没有绝对坐标」的哨兵，按它反推 hasPointer。 */
+  return ember_send_mouse_ex(emu, kind, x, y, dx, dy, buttons, wheel, (x >= 0 && y >= 0) ? 1 : 0);
 }
 
 int ember_has_yuxing_modem(EmberEmulator* emu) {
@@ -1127,7 +1208,17 @@ uint8_t* ember_save_state(EmberEmulator* emu, size_t* outSize) {
   });
   if (rc != 0 || holder == nullptr) return nullptr;
   const size_t size = holder->size();
-  auto* raw = new uint8_t[size == 0 ? 1 : size];
+
+  /* 🔴 2026-12-24 第三方审查 P0-1：分配器必须与释放入口一致。
+     ember_free() 内部是 std::free（见上），头文件也写明「用完要用 ember_free 释放」。
+     这里以前用 new uint8_t[] —— 与 std::free 不是同一个分配器，在 libstdc++/libc++ 上
+     通常表现为静默的堆元数据破坏或 double free。统一到 std::malloc。 */
+  auto* raw = static_cast<std::uint8_t*>(std::malloc(size == 0 ? 1 : size));
+  if (raw == nullptr) {
+    delete holder;
+    emu->lastError = "save state: out of memory";
+    return nullptr;
+  }
   std::copy(holder->begin(), holder->end(), raw);
   delete holder;
   *outSize = size;
@@ -1156,6 +1247,11 @@ int ember_floppy_insert(EmberEmulator* emu, unsigned index,
                         const uint8_t* data, size_t size,
                         int write_protected, const char* name) {
   if (!emu || !emu->machine || !data || size == 0) return -1;
+  /* P2-2：软盘镜像上限 3 MB */
+  if (size > kMaxFloppyBytes) {
+    rejectOversize(emu, "软盘镜像", size, kMaxFloppyBytes);
+    return -1;
+  }
   auto* drive = emu->machine->floppyDrive(index);
   if (!drive) return -2;
   return catchAll(emu, [&]() {
@@ -1183,8 +1279,10 @@ int ember_floppy_eject(EmberEmulator* emu, unsigned index) {
   if (!emu || !emu->machine) return -1;
   auto* drive = emu->machine->floppyDrive(index);
   if (!drive) return -2;
-  drive->ejectImage();
-  return 0;
+  return catchOr< int >(emu, -1, [&]() {
+    drive->ejectImage();
+    return 0;
+  });
 }
 
 int ember_floppy_inserted(EmberEmulator* emu, unsigned index) {
@@ -1222,8 +1320,10 @@ int ember_floppy_set_write_protected(EmberEmulator* emu, unsigned index, int pro
   if (!emu || !emu->machine) return -1;
   auto* drive = emu->machine->floppyDrive(index);
   if (!drive) return -2;
-  drive->setWriteProtected(protect != 0);
-  return 0;
+  return catchOr< int >(emu, -1, [&]() {
+    drive->setWriteProtected(protect != 0);
+    return 0;
+  });
 }
 
 int ember_floppy_write_protected(EmberEmulator* emu, unsigned index) {
@@ -1308,17 +1408,22 @@ uint32_t ember_floppy_writes(EmberEmulator* emu, unsigned index) {
 }
 
 /* 新版 PrinterControl 不再暴露打印头横向偏移（纸面由 WebPrinterOutput
-   自己排版），本地 C API 保留函数但恒为 0，避免调用方拿不到接口。 */
-int ember_printer_head_offset(EmberEmulator* emu) {
-  if (!emu || !emu->machine) return 0;
-  auto* control = emu->machine->printer();
-  return control != nullptr ? 0 : 0;
+   自己排版），本地 C API 保留函数但恒为 0，避免调用方拿不到接口。
+   🔴 2026-12-24 第三方审查 P3-2：原来写的是 `control != nullptr ? 0 : 0`，
+   两个分支一模一样，读代码的人会以为这里有逻辑。直接 return 0。 */
+int ember_printer_head_offset(EmberEmulator* /*emu*/) {
+  return 0;
 }
 
 void ember_printer_flush_page(EmberEmulator* emu) {
   if (!emu || !emu->machine) return;
   auto* control = emu->machine->printer();
-  if (control != nullptr) control->flushPage();
+  if (control != nullptr) {
+    catchOr< int >(emu, 0, [&]() {
+      control->flushPage();
+      return 0;
+    });
+  }
 }
 
 /* 型号与纸张存在 WebPrinterOutput 里（核心经 model()/paper() 读），
@@ -1331,7 +1436,11 @@ int ember_printer_get_model(EmberEmulator* emu) {
 void ember_printer_set_model(EmberEmulator* emu, int model) {
   if (!emu || !emu->printerOutput) return;
   if (model < 0 || model > 2) return;
-  emu->printerOutput->setModel(static_cast<ember::contracts::hardware::PrinterModel>(model));
+  auto* output = emu->printerOutput.get();
+  catchOr< int >(emu, 0, [&]() {
+    output->setModel(static_cast<ember::contracts::hardware::PrinterModel>(model));
+    return 0;
+  });
 }
 
 int ember_printer_get_paper(EmberEmulator* emu) {
@@ -1342,7 +1451,11 @@ int ember_printer_get_paper(EmberEmulator* emu) {
 void ember_printer_set_paper(EmberEmulator* emu, int paper) {
   if (!emu || !emu->printerOutput) return;
   if (paper < 0 || paper > 1) return;
-  emu->printerOutput->setPaper(static_cast<ember::contracts::hardware::PrinterPaper>(paper));
+  auto* output = emu->printerOutput.get();
+  catchOr< int >(emu, 0, [&]() {
+    output->setPaper(static_cast<ember::contracts::hardware::PrinterPaper>(paper));
+    return 0;
+  });
 }
 
 // ============================================================================
@@ -1356,6 +1469,11 @@ int ember_has_tape(EmberEmulator* emu) {
 
 int ember_tape_load(EmberEmulator* emu, const uint8_t* data, size_t size) {
   if (!emu || !emu->machine || !data || size < sizeof(int16_t) || size % sizeof(int16_t) != 0) return -1;
+  /* P2-2：磁带 PCM 上限 50 MB */
+  if (size > kMaxTapeBytes) {
+    rejectOversize(emu, "磁带文件", size, kMaxTapeBytes);
+    return -1;
+  }
   auto* tape = emu->machine->tape();
   if (!tape) return -2;
   if (ember_tape_is_recording(emu)) return -1;

@@ -283,6 +283,7 @@ std::vector<std::uint8_t> YuxingMachine::saveState() const {
   if (modemPort_.enabled()) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "请先关闭 Modem 再存档");
   if (!poweredOn_) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "主机没有通电，不能存档");
   hw::StateWriter out;
+  hw::writeStateVersion(out);
   out.section(hw::stateTag("YUXM"));
   out.text(std::string(YUXING_STATE_MACHINE));
   out.i64(scheduler_.now());
@@ -314,6 +315,7 @@ std::vector<std::uint8_t> YuxingMachine::saveState() const {
 void YuxingMachine::loadState(std::span<const std::uint8_t> state) {
   if (modemPort_.enabled()) throw shared::CoreError(hw::ERROR_STATE_UNSUPPORTED, "请先关闭 Modem 再读档");
   hw::StateReader in(state);
+  hw::readStateVersion(in);
   in.section(hw::stateTag("YUXM"));
   if (in.text() != YUXING_STATE_MACHINE) throw hw::StateReader::corrupt("存档不是裕兴学习机的存档");
   const hw::MasterTime now = in.i64();

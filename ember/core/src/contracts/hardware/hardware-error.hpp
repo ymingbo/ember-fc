@@ -59,5 +59,10 @@ inline constexpr std::string_view ERROR_FLOPPY_UNAVAILABLE = "hardware.floppyUna
 inline constexpr std::string_view ERROR_STATE_UNSUPPORTED = "hardware.stateUnsupported";
 /** 状态数据不完整、与当前的部件对不上，或与现在的主机、卡带不是同一个。 */
 inline constexpr std::string_view ERROR_STATE_CORRUPT = "hardware.stateCorrupt";
+/* 🟢 2026-12-25 第三方审查 P3-13：存档格式版本不兼容。
+ * 与 ERROR_STATE_CORRUPT 分开 —— 以前版本不同只能靠「段标记不符」发现，
+ * 报出来是「存档损坏」，用户会以为文件坏了去删掉本来还有救的存档。
+ * 现在明确告诉前端：这是旧版本的存档，不是损坏。 */
+inline constexpr std::string_view ERROR_STATE_VERSION = "hardware.stateVersion";
 
 }  /* namespace ember::contracts::hardware */

@@ -388,7 +388,12 @@ class EmulatorController(private val context: Context) {
     private fun createInstance() {
         unpackPlugins()
         handle = EmberNative.nativeCreate(pluginDir.absolutePath)
-        if (handle == 0L) lastError = "创建模拟器实例失败"
+        if (handle == 0L) {
+            /* P1-5：核心创建失败现在返回 0 句柄（不再给半成品），
+               原因从 ember_get_create_error() 取（nativeCreateError）。 */
+            val detail = EmberNative.nativeCreateError()
+            lastError = if (detail.isNullOrBlank()) "创建模拟器实例失败" else "创建模拟器实例失败：$detail"
+        }
     }
 
     /** 读 assets 里的文件为字节数组。 */
@@ -762,10 +767,12 @@ class EmulatorController(private val context: Context) {
      * 只送 x/y 会让后两类机型的指针纹丝不动 —— 2026-12-18 先生报的
      * 「步步高和小霸王鼠标动不了」就是这个原因。
      */
-    fun sendMouse(kind: Int, x: Int, y: Int, dx: Int = 0, dy: Int = 0, buttons: Int = 0) {
+    fun sendMouse(kind: Int, x: Int, y: Int, dx: Int = 0, dy: Int = 0, buttons: Int = 0,
+                  hasPointer: Boolean = (x >= 0 && y >= 0)) {
         post {
             val h = handle
-            if (h != 0L) EmberNative.nativeSendMouse(h, kind, x, y, dx, dy, buttons, 0)
+            if (h != 0L) EmberNative.nativeSendMouse(h, kind, x, y, dx, dy, buttons, 0,
+                                                     if (hasPointer) 1 else 0)
         }
     }
 
@@ -985,12 +992,19 @@ class EmulatorController(private val context: Context) {
 
     private fun readPrinterPage(h: Long, index: Int): Triple<Int, Int, ByteArray>? {
         if (h == 0L) return null
+        /* 两步：先拿元信息（宽高、字节数），再按 size 分配数组把内容拷回来。
+         * 🔴 2026-12-25：JNI 那边 P1-4 的改动让「容量不足」返回 [0,0,0]，
+         * 探针传 ByteArray(0) 必然容量不足 → 永远 [0,0,0] → return null
+         * → 打印预览「无法读取打印页」。JNI 已改为如实返回尺寸，
+         * 是否真的拷进来了由下面 `out.size >= size` 判断（P1-4 的本意落在这里）。 */
         val probe = EmberNative.nativePrinterGetPage(h, index, ByteArray(0)) ?: return null
         val (width, height, size) = probe
         if (width <= 0 || height <= 0 || size <= 0) return null
         val bytes = ByteArray(size)
         val meta = EmberNative.nativePrinterGetPage(h, index, bytes) ?: return null
         if (!meta.contentEquals(probe)) return null
+        /* 容量不足时 JNI 不会写入 → 拿到的 bytes 全是 0，绝不能当内容用。 */
+        if (bytes.size < size) return null
         return Triple(width, height, bytes)
     }
 

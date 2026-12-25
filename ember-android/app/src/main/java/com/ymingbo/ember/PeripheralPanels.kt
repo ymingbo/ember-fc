@@ -1144,10 +1144,16 @@ fun PrinterPanel(controller: EmulatorController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    /* 🔴 2026-12-24 二手审查 P3-6：
+     * printerState() 要投递到模拟线程并阻塞等待返回（post/call 模式），
+     * 面板可见期间每秒 5 次跨线程往返 —— 打印机根本没输出时也在跑。
+     * 改成：有页面输出时保持 200ms（要跟打印进度），没有输出时放宽到 1 秒。
+     * 与 Web 的轮询频率不冲突（Web 走自己的定时器），这里只是减少无谓唤醒。 */
     LaunchedEffect(controller) {
         while (true) {
-            printer = controller.printerState()
-            delay(200L)
+            val state = controller.printerState()
+            printer = state
+            delay(if ((state?.pagesOutput ?: 0L) > 0L) 200L else 1000L)
         }
     }
 
@@ -1157,19 +1163,23 @@ fun PrinterPanel(controller: EmulatorController) {
         if (!showPrintView || state == null || state.pagesOutput <= 0) return@LaunchedEffect
         val index = selectedPage.coerceIn(0, (state.pagesOutput - 1).toInt())
         val page = controller.printerPage(index)
+        /* 🔴 2026-12-24 二手审查 P3-5：翻页时旧位图直接被新值覆盖，从没 recycle()。
+         * Android 8 之前位图像素计入 Java 堆，反复翻页容易 GC 抖动。
+         * 这里在每次替换前先回收旧的（先拷贝出引用、置空、再回收，避免同对象被二次回收）。 */
+        val old = pageBitmap
+        pageBitmap = null
         if (page == null) {
-            pageBitmap = null
             pageError = "无法读取打印页"
         } else {
             val bitmap = printPageBitmap(page)
             if (bitmap == null) {
-                pageBitmap = null
                 pageError = "页面解码失败"
             } else {
                 pageBitmap = bitmap
                 pageError = ""
             }
         }
+        if (old != null && !old.isRecycled) old.recycle()
     }
 
     val savePdfLauncher = rememberLauncherForActivityResult(
@@ -1214,11 +1224,16 @@ fun PrinterPanel(controller: EmulatorController) {
                 if (bitmap == null) {
                     pageError = "无法读取打印页"
                 } else {
-                    withContext(Dispatchers.IO) {
-                        val output = context.contentResolver.openOutputStream(uri) ?: error("无法打开保存位置")
-                        output.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val output = context.contentResolver.openOutputStream(uri) ?: error("无法打开保存位置")
+                            output.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        }
+                        pageError = ""
+                    } finally {
+                        /* P3-5：保存用的临时位图用完就回收（预览用的是另一份）。 */
+                        if (!bitmap.isRecycled) bitmap.recycle()
                     }
-                    pageError = ""
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1247,10 +1262,21 @@ fun PrinterPanel(controller: EmulatorController) {
      * Web 版同样拿不到真值（paperHeadOffset 恒 0），所以两端表现一致地静止；
      * 但安卓这边按先生要求要有走纸观感：页面有内容时用时间推进，
      * 保持 Web 的比例（0.07 屏幕像素/核心像素）与回绕周期（35*2 = 70px）。
-     * 没有内容时保持 0，静止不动。 */
+     * 没有内容时保持 0，静止不动。
+     *
+     * 🔴 2026-12-25 走纸判据 = 有墨 && 还没停在撕纸位（hasContent && !saved）。
+     * 只用 hasContent 不够：核心 pageHasContent() = pageOpen_ && hasInk_，
+     * 打印结束「空闲超时」走的 showAtTearOff() 只设 previewed_=true、dirty_=false，
+     * 不清 hasInk_ 也不关页 → hasContent 一直 true → 走纸停不下来。
+     * 发 FF（0x0C）换页的 ROM（裕兴 WPS97II、步步高 WPS）会 closePage 把 hasInk_ 清掉，
+     * 所以那些能正常启停；不发 FF 的（裕兴老版 WPS、小霸王 WPS）只靠超时停在撕纸位，
+     * hasContent 恒 true → 走纸一直转（先生实测的差异）。
+     * pageSaved() = hasContent && previewed_ && !dirty_ 就是「已停在撕纸位、其后没有新内容」：
+     * 超时一停 saved=true → 停；再收到数据打点 dot() 把 dirty_ 置回 true → saved 回落 → 恢复。
+     * 与 Web 端 useEmulator.ts 的判据一致。 */
     var headTravel by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(state.hasContent, state.model) {
-        if (!state.hasContent || state.model == 0) {
+    LaunchedEffect(state.hasContent, state.saved, state.model) {
+        if (!state.hasContent || state.saved || state.model == 0) {
             headTravel = 0f
             return@LaunchedEffect
         }
@@ -1308,10 +1334,12 @@ fun PrinterPanel(controller: EmulatorController) {
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 if (state.model != 0) {
-                    /* .printer-sheet：纸面（70% 宽、35px 高；CSS box 的 width/height 是内容盒，
+                    /* .printer-sheet：纸面（35px 高；CSS box 的 width/height 是内容盒，
                        border 会再撑大 2px，所以这里按 35 + 2 = 37dp 并自己画 1px 边，
                        画出来的纸面高度才和 Web 一致）。
-                       孔带、虚线、墨迹全画在一张 Canvas 上，顺序与 Web 的层叠一致。 */
+                       ⚠️ 2026-12-23：先生说的「输出纸张改跟进纸器一样宽」指的是
+                       **打印页预览**（下面那个 A4 Box），不是这张进纸器打孔纸 ——
+                       上一次我把这里从 0.70f 改成 1f 是改错了，已恢复 0.70f。 */
                     androidx.compose.foundation.Canvas(
                         modifier = Modifier
                             .fillMaxWidth(0.70f)
@@ -1319,6 +1347,13 @@ fun PrinterPanel(controller: EmulatorController) {
                     ) {
                         val w = size.width
                         val h = size.height
+                        /* 🔴 2026-12-23 先生：「进纸器的打孔纸两边的孔太小了，参照 web 版改」。
+                           Canvas 坐标是**物理 px**，而这块 Canvas 里的数值全是从 Web 的
+                           CSS px 直接抄来的裸数字 —— 没做 dp→px 换算，于是 2x/3x 屏上
+                           整张孔带被缩小了 density 倍（6px 的 tile、1.6px 的孔画出来
+                           只有一半不到），看着就是「孔太小」。
+                           下面统一用 p = 1 CSS px 对应的物理像素数来换算。 */
+                        val p = 1.dp.toPx()
                         /* 纸面底色：linear-gradient(#fffbed, #eee5cd)。 */
                         drawRect(
                             brush = Brush.verticalGradient(
@@ -1334,27 +1369,50 @@ fun PrinterPanel(controller: EmulatorController) {
                             color = Color(0xFFE3D8B8),
                             topLeft = Offset(0f, 0f),
                             size = Size(w, h),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1f),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = p),
                         )
                         /* 投影 1px 0 3px #554d3f80：左侧 3px 竖条渐隐。 */
                         drawRect(
                             brush = Brush.horizontalGradient(
                                 listOf(Color(0x80554D3F), Color(0x80554D3F).copy(alpha = 0f)),
-                                startX = -3f,
+                                startX = -3f * p,
                                 endX = 0f,
                             ),
-                            topLeft = Offset(-3f, 0f),
-                            size = Size(3f, h),
+                            topLeft = Offset(-3f * p, 0f),
+                            size = Size(3f * p, h),
                         )
                         /* 两侧孔带：radial-gradient 圆点、5px×6px repeat-y，整体随 -paperTravel 滚动。
-                           孔位：x = 2px + 2.5px 中心，右列 100% - 3px 处。*/
-                        val stepY = 6f
-                        val travel = headTravel
-                        var y = -travel - stepY
+                           孔位：x = 2px + 2.5px 中心，右列 100% - 3px 处。
+                           Web: radial-gradient(circle at center, #a19881 1.1px, transparent 1.6px)
+                           —— 实心半径 1.1px、1.1→1.6px 渐隐，用两圈同心圆近似这个渐变。
+                           （尺寸都要乘 p，见上面 p 的说明。） */
+                        val stepY = 6f * p
+                        val travel = headTravel * p
+                        val holeColor = Color(0xFFA19881)
+                        /* 🔴 2026-12-23 先生三次确认方向：「进纸器两边的孔移动方向反了，
+                           应该跟横线条一致」→「web版也反了，两边一起修」→
+                           「就是孔带和墨迹都往下走，这么难理解吗？」
+                           所以**孔带和墨迹都往下走**（y 递增方向）。
+                           写法：起点 y = travel - stepY，孔位 y 随 travel 增大而整体下移。
+                           （Web 同步改成 background-position-y: +travel，两边一致。） */
+                        /* 🔴 2026-12-23 先生：「孔带要连续不断，不应该让打孔全部往下移动后
+                           上面就没有孔了」。
+                           原来是 `var y = travel - stepY` —— travel 一路增大，起点跟着
+                           往下走，孔带整体下移之后**纸面顶部就空出来没孔了**。
+                           改成对 travel 取模（travel % stepY），起点始终落在
+                           [-stepY, 0) 这一格内，于是整张纸从上到下始终有孔、且无缝滚动。 */
+                        var y = (travel % stepY) - stepY
                         while (y < h + stepY) {
                             val cy = y + stepY / 2f
-                            drawCircle(Color(0xFFA19881), radius = 1.6f, center = Offset(4.5f, cy))
-                            drawCircle(Color(0xFFA19881), radius = 1.6f, center = Offset(w - 4.5f, cy))
+                            for (cx in arrayOf(4.5f * p, w - 4.5f * p)) {
+                                // 渐变的羽化段（1.1 → 1.6）：用半透明外圈近似
+                                drawCircle(
+                                    holeColor.copy(alpha = 0.45f),
+                                    radius = 1.35f * p,
+                                    center = Offset(cx, cy),
+                                )
+                                drawCircle(holeColor, radius = 1.1f * p, center = Offset(cx, cy))
+                            }
                             y += stepY
                         }
                         /* 虚线：1px dotted #c9bca0，left/right: 8px。用逐段小线段画。 */
@@ -1363,34 +1421,35 @@ fun PrinterPanel(controller: EmulatorController) {
                         while (dy < h) {
                             drawLine(
                                 dotColor,
-                                Offset(8f, dy),
-                                Offset(8f, (dy + 2f).coerceAtMost(h)),
-                                strokeWidth = 1f,
+                                Offset(8f * p, dy),
+                                Offset(8f * p, (dy + 2f * p).coerceAtMost(h)),
+                                strokeWidth = p,
                             )
                             drawLine(
                                 dotColor,
-                                Offset(w - 8f, dy),
-                                Offset(w - 8f, (dy + 2f).coerceAtMost(h)),
-                                strokeWidth = 1f,
+                                Offset(w - 8f * p, dy),
+                                Offset(w - 8f * p, (dy + 2f * p).coerceAtMost(h)),
+                                strokeWidth = p,
                             )
-                            dy += 3f
+                            dy += 3f * p
                         }
                         /* .printer-ink：left/right 12%，height 17px，top = paperTravel；
                            repeating-linear-gradient(180deg,#000 0 1px,transparent 1px 4px)。 */
                         if (state.hasContent) {
                             val inkLeft = w * 0.12f
                             val inkWidth = w - inkLeft * 2f
+                            /* 墨迹也往下走（与孔带同向，都往下）。 */
                             val inkTop = travel
-                            val inkBottom = (inkTop + 17f).coerceAtMost(h)
+                            val inkBottom = (inkTop + 17f * p).coerceAtMost(h)
                             var iy = inkTop
                             while (iy < inkBottom) {
                                 drawLine(
                                     Color.Black,
                                     Offset(inkLeft, iy),
                                     Offset(inkLeft + inkWidth, iy),
-                                    strokeWidth = 1f,
+                                    strokeWidth = p,
                                 )
-                                iy += 4f
+                                iy += 4f * p
                             }
                         }
                     }
@@ -1492,10 +1551,17 @@ fun PrinterPanel(controller: EmulatorController) {
                 /* 打印页预览按 A4 竖版纸张显示。A4 的物理比例是 210:297，
                    不能用打印点阵位图的宽高比，也不能 fillMaxWidth 后再压扁。
                    这里给白纸一个固定 A4 比例，限制最大宽度，位图只在纸内 Fit。 */
+                /* 🔴 2026-12-23 先生：「输出的打印纸应该跟进纸器的宽度一致」+ 更正：
+                   「我的意思是让打印预览宽度跟打孔纸宽度一致，你不要又理解偏了哦」。
+                   打孔纸 Canvas 的写法是 .fillMaxWidth(0.70f)，它的父容器是 .printer-feed，
+                   而 .printer-feed 在 .printer-machine 里（左右各 6dp padding）。
+                   => 打孔纸宽度 = (本 Column 宽度 − 12dp) × 0.70。
+                   所以预览 Box 也走「左右各 6dp padding + fillMaxWidth(0.70f)」，
+                   两者宽度才真正相同。 */
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 320.dp)
+                        .padding(horizontal = 6.dp)
+                        .fillMaxWidth(0.70f)
                         .aspectRatio(210f / 297f)
                         .align(Alignment.CenterHorizontally)
                         .padding(top = 6.dp)
@@ -2458,7 +2524,11 @@ internal fun writePrintPdf(pages: List<Triple<Int, Int, ByteArray>>, output: Out
                 page.canvas.drawBitmap(bitmap, null, bounds, Paint())
                 document.finishPage(page)
             } catch (t: Throwable) {
-                document.finishPage(page)
+                /* 🔴 2026-12-24 第三方审查 P3-7：drawBitmap 抛异常后该 page 状态不确定，
+                 * 再调 finishPage 本身也可能抛，从而**掩盖原始异常**
+                 * （用户看到的是 PdfDocument 的错误而不是真实原因）。
+                 * catch 里只记录、不 finish；未 finish 的页由 finally 的 close() 统一收尾。 */
+                android.util.Log.w("PeripheralPanels", "PDF 页面绘制失败: ${t.message}")
                 throw t
             }
         }

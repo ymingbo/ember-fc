@@ -69,6 +69,7 @@ void* ember_alloc(size_t size);
  * 释放 ember_alloc 分配的缓冲区。
  * @param ptr 缓冲区地址；传 NULL 不做处理。
  */
+/* 释放 ember_save_state 等函数返回的堆内存（内部是 std::free，不能用 delete[]）。 */
 void ember_free(void* ptr);
 
 /**
@@ -124,7 +125,15 @@ int ember_is_powered_on(EmberEmulator* emu);
 uint64_t ember_run_frame(EmberEmulator* emu);
 
 /**
- * 获取帧缓冲（RGBA8，256x240）。
+ * 获取帧缓冲（RGBA8）。
+ *
+ * 🔴 2026-12-24 第三方审查 P3-4：尺寸**随机型变化**，不是固定 256x240。
+ *   · FC 类：256x240
+ *   · 苹果 II 类 / 中华学习机：560x384（video-apple2.hpp:6，每个苹果点占 2x2 像素）
+ * 不要按 256x240 分配缓冲 —— 用 ember_framebuffer_width/height 查询。
+ *
+ * 生命周期：返回的是核心持有的**固定缓冲**，下一帧开始绘制时其中的内容会被逐行覆盖
+ * （不是「写完下一帧才失效」）。需要跨帧保存请自行拷贝。
  * @return 指向像素数据的指针（wasm 内存地址）。
  */
 const uint8_t* ember_get_framebuffer(EmberEmulator* emu);
@@ -178,6 +187,9 @@ double ember_get_fps(EmberEmulator* emu);
 
 /** 获取最后一条错误消息。 */
 const char* ember_get_error(EmberEmulator* emu);
+
+/** 创建阶段的失败原因（ember_create* 返回 nullptr 时读它；成功时为 nullptr）。 */
+const char* ember_get_create_error();
 
 // ============================================================================
 // 扩展槽（苹果 II 类 / 中华学习机 / 金字塔 / 八通）
@@ -273,6 +285,15 @@ int ember_cheat_count(EmberEmulator* emu);
 int ember_send_mouse(EmberEmulator* emu, int kind, double x, double y,
                      double dx, double dy, uint8_t buttons, double wheel);
 
+/**
+ * 同 ember_send_mouse，但本次事件是否带有效画面坐标由 hasPointer 显式给出（P3-11）。
+ * 传 1 = x/y 是画面坐标（要走 setPointer 那条路）；传 0 = 只有 dx/dy（纯位移）。
+ * ember_send_mouse 等价于按 x >= 0 && y >= 0 反推 hasPointer 的旧行为，仅为兼容保留。
+ */
+int ember_send_mouse_ex(EmberEmulator* emu, int kind, double x, double y,
+                        double dx, double dy, uint8_t buttons, double wheel,
+                        int hasPointer);
+
 /** 当前机型是否支持鼠标。 */
 int ember_has_mouse(EmberEmulator* emu);
 
@@ -349,7 +370,8 @@ uint32_t ember_floppy_writes(EmberEmulator* emu, unsigned index);
 const uint8_t* ember_floppy_get_image(EmberEmulator* emu, unsigned index, size_t* out_size);
 
 /* 存档：把主机与卡带的可变状态写成字节块，堆上分配后返回指针，大小写进 out_size。
-   调用方用完要用 ember_free 释放。失败返回 nullptr。 */
+   调用方用完要用 ember_free 释放（实现用 std::malloc，必须配对，不能 delete[]）。
+   失败返回 nullptr。 */
 uint8_t* ember_save_state(EmberEmulator* emu, size_t* out_size);
 
 /* 读档：把 ember_save_state 写出的字节块恢复到主机。成功返回 1，失败返回 0。 */

@@ -8,22 +8,20 @@ import './PeripheralHardware.css';
 /**
  * 走纸动效的几何换算。
  *
- * 针式打印机的走纸是行驱动的：打印头每往下一行，纸就往前送一行。所以纸走过的距离
- * = 打印头在当前纸上已走的像素。核心给的是 180 dpi 的像素（默认页长 7920 = 11 英寸），
- * 屏幕上 1 个核心像素大约折 0.07 个 CSS 像素，这个比例只是视觉参考，不追求物理精确。
+ * 🔴 2026-12-25 先生：Web 端要和安卓 v180 用**同一套**动效逻辑。
+ * 安卓 PrinterPanel 的 headTravel 就是「屏幕像素」量，每 20ms 加 0.28px（= 14px/s），
+ * 回绕 70px —— 也就是 2 个纸面高。这里改成同样的语义：useEmulator 每帧推进出来的
+ * paperHeadOffset 已经是屏幕像素，不再乘 0.07 折算（旧算法是给核心 180dpi 像素用的）。
  *
- * 位移只增不减（取绝对值），CSS 用负的 translateY 让它往上走；超过一个孔位周期后
- * 取模回绕，避免数值无限增长，孔位图案在视觉上是连续的。
+ * 位移只增不减，孔位图案按 6 像素周期重复，所以取模回绕后视觉上是连续滚动的。
  */
-const PAPER_PX_PER_CORE_PX = 0.07;
 /** 纸面高度（CSS 像素），跟 .printer-sheet 的高度一致。 */
 const PAPER_SHEET_PX = 35;
 
 function paperTravelCss(headOffset: number): number {
-  const travel = headOffset * PAPER_PX_PER_CORE_PX;
-  if (!Number.isFinite(travel) || travel <= 0) return 0;
-  // 回绕到两个纸面高度以内：孔位图案按 6 像素周期重复，35*2 是它的整数倍附近值。
-  return travel % (PAPER_SHEET_PX * 2);
+  if (!Number.isFinite(headOffset) || headOffset <= 0) return 0;
+  // 回绕到两个纸面高度以内（安卓的 70px 周期）：孔位图案按 6 像素周期重复。
+  return headOffset % (PAPER_SHEET_PX * 2);
 }
 
 /** 转一圈所对应的走带时间（毫秒）。 */
@@ -331,6 +329,8 @@ export function PeripheralPanel({
                 <div className="printer-sheet" data-printed={printerPageHasContent || printerPageSaved}
                   data-feeding={paperHeadOffset > 0}>
                   <span className="printer-tractors" style={{ ['--paper-travel' as string]: `${paperTravelCss(paperHeadOffset)}px` }} />
+                  {/* 孔带与墨迹**都往下走**（先生 2026-12-23 确认）。
+                      孔带的 background-position-y 用 +travel、墨迹 top 用 +travel。 */}
                   {printerPageHasContent && <span className="printer-ink" style={{ top: `${paperTravelCss(paperHeadOffset)}px` }} />}
                 </div>
                 <div className="printer-slot" />
