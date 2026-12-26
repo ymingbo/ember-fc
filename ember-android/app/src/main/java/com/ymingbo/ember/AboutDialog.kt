@@ -179,7 +179,6 @@ fun AboutDialog(version: String, onClose: () -> Unit) {
                 },
             )
 
-            /* 诊断日志入口：真机上不便接 adb 时，一键复制或存成 .log 文件发出来。 */
             if (BuildConfig.DIAGNOSTICS) AboutDiagButtons(context)
         }
         }   // Box

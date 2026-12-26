@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,8 +55,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -2773,20 +2771,16 @@ internal fun SlideMenuPopup(
             .coerceAtLeast(anchorWidthDp)
     }
 
-    /* 触发框用调用方给的矩形（anchorTopPx / anchorBottomPx / anchorLeftPx，来自
-       触发框的 onGloballyPositioned）；可用高度取 Configuration.screenHeightDp
-       （已扣系统栏，沉浸式全屏下等于可用高度；displayMetrics 在此会多算一个
-       系统栏，导致高度上限偏大）。 */
+    // 组合时按配置高度限制菜单尺寸，弹窗定位时再按实际窗口边界约束坐标。
     val screenHeightPx = with(density) {
         LocalConfiguration.current.screenHeightDp.dp.roundToPx()
     }
     val spaceAbove = anchorTopPx
     val spaceBelow = (screenHeightPx - anchorBottomPx).coerceAtLeast(0)
 
-    /* 方向判据只用「放不放得下最大高度 maxMenuHeightPx」这种不依赖方向的量，
-       否则和高度上限互相依赖（按向下算出的上限必然放得下 → 永远判向下）。
-       下方放不下且上方更宽敞才向上弹。 */
-    val openUpForHeight = spaceBelow < maxMenuHeightPx && spaceAbove > spaceBelow
+    // 以菜单高度上限判断方向，避免展开中的高度变化使菜单中途翻转。
+    fun shouldOpenUp(above: Int, below: Int) = below < maxMenuHeightPx && above > below
+    val openUpForHeight = shouldOpenUp(spaceAbove, spaceBelow)
     val availableHeightPx = if (openUpForHeight) {
         (spaceAbove - gapPx).coerceAtLeast(0)
     } else {
@@ -2819,13 +2813,7 @@ internal fun SlideMenuPopup(
                 val bottom = if (haveAnchor) anchorBottomPx else anchorBounds.bottom
                 val left = if (haveAnchor) anchorLeftPx else anchorBounds.left
                 val x = left.coerceIn(0, maxX)
-                /* 上下空间与 maxY 同取 windowSize（弹窗窗口高度）。 */
-                val above = top
-                val below = windowSize.height - bottom
-                /* 方向判据与组合期同一个（放不下最大高度且上方更宽敞才向上），
-                   不用 need —— 展开动画期间 need 是中间值，会先判成向下、再翻成
-                   向上，菜单就从中途位置跳到上方（视觉上穿过框体）。 */
-                val openUp = below < maxMenuHeightPx && above > below
+                val openUp = shouldOpenUp(top, windowSize.height - bottom)
                 openUpState.value = openUp
                 val yRaw = if (openUp) {
                     top - need - gapPx
@@ -2833,10 +2821,7 @@ internal fun SlideMenuPopup(
                     bottom + gapPx
                 }
                 val maxY = (windowSize.height - need).coerceAtLeast(0)
-                val y = yRaw.coerceIn(0, maxY)
-                if (BuildConfig.DIAGNOSTICS) DiagLog.i("SlideMenu",
-                    "win=${windowSize.height} top=$top bottom=$bottom up=$openUp height=$need y=$y edge=${y + need}")
-                return IntOffset(x, y)
+                return IntOffset(x, yRaw.coerceIn(0, maxY))
             }
         }
     }
@@ -2880,7 +2865,7 @@ internal fun SlideMenuPopup(
             Column(
                 reveal
                     .widthIn(min = anchorWidthDp, max = menuMaxWidthDp)
-                    .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
+                    .width(IntrinsicSize.Max)
                     .heightIn(max = menuHeightDp)
                     .background(Color(0xFF232A32), RoundedCornerShape(4.dp))
                     .border(1.dp, PanelBorder, RoundedCornerShape(4.dp))
