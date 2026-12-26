@@ -330,6 +330,8 @@ class MainActivity : ComponentActivity() {
         // 界面音效（按钮/开关/档位）：启动时先建好并预加载音效。
         // SoundPool.load 是异步的，等到第一次点击才建会来不及（第一次点击没声）。
         UiSfx.get(this)
+        // 应用内诊断日志：真机上不便接 adb 时，可在「关于」里一键复制 / 保存成 .log。
+        if (BuildConfig.DIAGNOSTICS) DiagLog.init(this)
         // 启动默认不开机，选机型后才自动开机：交给 MachinePicker ——
         // 选中机型 → entry.loadInto() 内部完成载 ROM + nativePowerOn + 首帧，
         // 音频随之上电后创建。启动瞬间不一口气做「载 ROM + 上电 + 跑首帧 + 建音频」四件事。

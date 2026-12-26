@@ -41,7 +41,7 @@ android {
         minSdk 24
         targetSdk 34
         // versionCode 独立递增，保证可覆盖安装旧安卓版。
-        versionCode 225
+        versionCode 232
         versionName '1.5.3'
         // 关于弹窗显示的版本号。与 versionName 同源，改版本号只需改上面两行。
         buildConfigField 'String', 'APP_VERSION', '"1.5.3"'
@@ -67,8 +67,11 @@ android {
         }
     }
 
+    // 诊断开关独立于测试版标志，正式构建始终禁用。
+    def diagRequested = System.getenv('EMBER_DIAG') == '1'
     buildTypes {
         release {
+            buildConfigField 'boolean', 'DIAGNOSTICS', (diagRequested && System.getenv('EMBER_TEST') == '1').toString()
             /* 开启 R8 混淆 + 资源收缩。规则在 app/proguard-rules.pro（JNI/反射/运行时名字全部保住）。 */
             minifyEnabled true
             shrinkResources true
@@ -93,6 +96,7 @@ android {
          * 这里显式把调试变体的 C 优化旗标覆盖成 -O3，同时保留符号（-g）方便看栈。
          */
         debug {
+            buildConfigField 'boolean', 'DIAGNOSTICS', diagRequested.toString()
             /* 测试版标志：关于框显示 1.5.2-test-v{versionCode}。 */
             buildConfigField 'String', 'BUILD_RELEASE', '"0"'
             // 给 CMake 传 Release 的优化级别，但 Debug 变体仍保留调试符号与可调试标记。

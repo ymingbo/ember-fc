@@ -1,5 +1,6 @@
 package com.ymingbo.ember
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -178,7 +179,8 @@ fun AboutDialog(version: String, onClose: () -> Unit) {
                 },
             )
 
-            /* 关于框里不放诊断日志区块（日志排查已完成，界面保持干净）。 */
+            /* 诊断日志入口：真机上不便接 adb 时，一键复制或存成 .log 文件发出来。 */
+            if (BuildConfig.DIAGNOSTICS) AboutDiagButtons(context)
         }
         }   // Box
     }
@@ -251,4 +253,61 @@ private fun AboutNote(text: AnnotatedString) {
             }
         },
     )
+}
+
+@Composable
+private fun AboutDiagButtons(context: android.content.Context) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun notifyUser(message: String) = android.widget.Toast.makeText(
+        context, message, android.widget.Toast.LENGTH_SHORT,
+    ).show()
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (label in listOf("复制日志", "保存日志", "清空日志")) {
+            Box(Modifier.weight(1f).keycap(radius = 4.dp).clickable {
+                scope.launch {
+                    if (label == "清空日志") {
+                        notifyUser(if (DiagLog.clear()) "诊断日志已清空" else "清空失败")
+                        return@launch
+                    }
+                    val text = DiagLog.dump()
+                    if (text.isEmpty()) notifyUser("暂无诊断日志")
+                    else if (label == "保存日志") {
+                        val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { saveDiagLog(context, text) }.getOrNull()
+                        }
+                        notifyUser(if (name == null) "保存失败" else "已保存到 下载/$name")
+                    } else {
+                        runCatching {
+                            val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                            checkNotNull(cm).setPrimaryClip(android.content.ClipData.newPlainText("ember-diag", text))
+                        }.onSuccess { notifyUser("诊断日志已复制") }
+                            .onFailure { notifyUser("复制失败，请保存日志文件") }
+                    }
+                }
+            }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Text(label, color = MachineSkin.TextPrimary, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+private fun saveDiagLog(context: android.content.Context, text: String): String {
+    val ts = java.text.SimpleDateFormat("yyyy-MM-dd-HH-mm-ss-SSS", java.util.Locale.US).format(java.util.Date())
+    val name = "ember-diag-$ts.log"
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
+        val resolver = context.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+        }
+        val uri = checkNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+        checkNotNull(resolver.openOutputStream(uri)).use { it.write(text.toByteArray()) }
+    } else {
+        @Suppress("DEPRECATION")
+        val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+        dir.mkdirs()
+        java.io.File(dir, name).writeText(text)
+    }
+    return name
 }

@@ -45,6 +45,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
@@ -780,6 +782,7 @@ private fun DropdownMenuExpander(
                         color = if (item.file == selectedFile) LedAmber else Color(0xFFECF1F6),
                         fontSize = 12.sp,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .clickable {
                                 expanded = false
                                 onPick(item)
@@ -2014,6 +2017,7 @@ private fun PrinterSelect(
                     color = if (index == selected) LedAmber else Color(0xFFECF1F6),
                     fontSize = 12.sp,
                     modifier = Modifier
+                        .fillMaxWidth()
                         .clickable {
                             expanded = false
                             onSelect(index)
@@ -2742,6 +2746,7 @@ fun TapePanel(controller: EmulatorController) {
  *  @param content     菜单内容（面板本身）
  */
 @Composable
+@OptIn(androidx.compose.animation.ExperimentalAnimationApi::class)
 internal fun SlideMenuPopup(
     expanded: Boolean,
     onDismiss: () -> Unit,
@@ -2750,7 +2755,6 @@ internal fun SlideMenuPopup(
     anchorBottomPx: Int,
     anchorWidthPx: Int,
     maxMenuHeightDp: Dp = 420.dp,
-    minMenuHeightDp: Dp = 120.dp,
     content: @Composable () -> Unit,
 ) {
     /* shown 与 expanded 分开：关闭时不能立刻卸载 Popup，否则退场动画播不到。
@@ -2762,7 +2766,6 @@ internal fun SlideMenuPopup(
     val density = LocalDensity.current
     val gapPx = with(density) { 6.dp.roundToPx() }
     val maxMenuHeightPx = with(density) { maxMenuHeightDp.roundToPx() }
-    val minMenuHeightPx = with(density) { minMenuHeightDp.roundToPx() }
     val anchorWidthDp = with(density) { anchorWidthPx.toDp() }
     /* 菜单可用的最大宽度：触发框左缘到屏幕右缘，且不小于触发框宽。 */
     val menuMaxWidthDp = with(density) {
@@ -2780,9 +2783,10 @@ internal fun SlideMenuPopup(
     val spaceAbove = anchorTopPx
     val spaceBelow = (screenHeightPx - anchorBottomPx).coerceAtLeast(0)
 
-    /* 高度上限：下方放不下最小菜单且上方更宽敞时按上方算，否则按下方算；
-       空间不足就矮一点走内部滚动，不硬撑到超出可用空间。 */
-    val openUpForHeight = spaceBelow < minMenuHeightPx && spaceAbove > spaceBelow
+    /* 方向判据只用「放不放得下最大高度 maxMenuHeightPx」这种不依赖方向的量，
+       否则和高度上限互相依赖（按向下算出的上限必然放得下 → 永远判向下）。
+       下方放不下且上方更宽敞才向上弹。 */
+    val openUpForHeight = spaceBelow < maxMenuHeightPx && spaceAbove > spaceBelow
     val availableHeightPx = if (openUpForHeight) {
         (spaceAbove - gapPx).coerceAtLeast(0)
     } else {
@@ -2791,14 +2795,13 @@ internal fun SlideMenuPopup(
     val menuHeightPx = minOf(maxMenuHeightPx, availableHeightPx, screenHeightPx)
     val menuHeightDp = with(density) { menuHeightPx.toDp() }
 
-    /* 动画的 expandFrom 在首次组合就要读，所以先按上面的空间判据估一个方向；
-       provider 每次定位会按真实高度改写它。 */
+    // 首次组合先按可用空间选择动画方向，定位时再按窗口实际尺寸更新。
     val openUpState = remember(
-        spaceAbove, spaceBelow, menuHeightPx,
-    ) { mutableStateOf(spaceBelow < menuHeightPx && spaceAbove > spaceBelow) }
+        spaceAbove, spaceBelow, maxMenuHeightPx,
+    ) { mutableStateOf(openUpForHeight) }
     val positionProvider = remember(
         anchorLeftPx, anchorTopPx, anchorBottomPx, gapPx,
-        minMenuHeightPx, maxMenuHeightPx, anchorWidthPx, screenHeightPx,
+        maxMenuHeightPx, anchorWidthPx, screenHeightPx,
     ) {
         object : PopupPositionProvider {
             override fun calculatePosition(
@@ -2819,7 +2822,10 @@ internal fun SlideMenuPopup(
                 /* 上下空间与 maxY 同取 windowSize（弹窗窗口高度）。 */
                 val above = top
                 val below = windowSize.height - bottom
-                val openUp = below < need && above > below
+                /* 方向判据与组合期同一个（放不下最大高度且上方更宽敞才向上），
+                   不用 need —— 展开动画期间 need 是中间值，会先判成向下、再翻成
+                   向上，菜单就从中途位置跳到上方（视觉上穿过框体）。 */
+                val openUp = below < maxMenuHeightPx && above > below
                 openUpState.value = openUp
                 val yRaw = if (openUp) {
                     top - need - gapPx
@@ -2827,7 +2833,10 @@ internal fun SlideMenuPopup(
                     bottom + gapPx
                 }
                 val maxY = (windowSize.height - need).coerceAtLeast(0)
-                return IntOffset(x, yRaw.coerceIn(0, maxY))
+                val y = yRaw.coerceIn(0, maxY)
+                if (BuildConfig.DIAGNOSTICS) DiagLog.i("SlideMenu",
+                    "win=${windowSize.height} top=$top bottom=$bottom up=$openUp height=$need y=$y edge=${y + need}")
+                return IntOffset(x, y)
             }
         }
     }
@@ -2843,29 +2852,35 @@ internal fun SlideMenuPopup(
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
+        // 向上弹出时固定窗口尺寸，只在窗口内从底边揭开，避免逐帧移动窗口。
+        val up = openUpState.value
         AnimatedVisibility(
             visibleState = visibleState,
-            /* 从框体边缘往外长：向下弹顶边固定往下展开（Top），向上弹底边固定
-               往上展开（Bottom）。clip 必须为 true，否则走缩放、锚点落在内容中心。 */
-            enter = fadeIn(animationSpec = tween(durationMillis = 120)) +
-                expandVertically(
-                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    expandFrom = if (openUpState.value) Alignment.Bottom else Alignment.Top,
-                    clip = true,
-                ),
-            exit = fadeOut(animationSpec = tween(durationMillis = 110)) +
-                shrinkVertically(
-                    animationSpec = tween(durationMillis = 140),
-                    shrinkTowards = if (openUpState.value) Alignment.Bottom else Alignment.Top,
-                    clip = true,
-                ),
+            enter = fadeIn(tween(120)) + if (up) EnterTransition.None else expandVertically(
+                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Top,
+            ),
+            exit = fadeOut(tween(110)) + if (up) ExitTransition.None else shrinkVertically(
+                animationSpec = tween(140),
+                shrinkTowards = Alignment.Top,
+            ),
         ) {
+            val reveal = if (up) {
+                val fraction = transition.animateFloat(
+                    transitionSpec = { tween(if (targetState == EnterExitState.Visible) 180 else 140) },
+                    label = "menuReveal",
+                ) { if (it == EnterExitState.Visible) 1f else 0f }
+                Modifier.drawWithContent {
+                    clipRect(top = size.height * (1f - fraction.value)) { this@drawWithContent.drawContent() }
+                }
+            } else Modifier
             /* Column 承载内容（多个选项列下去，Box 会全叠在同一位置）。
                宽度下限取触发框宽 —— 左右对齐；内容文字更长时才把菜单撑宽，
                上限是触发框左缘到屏幕右缘的剩余宽度。 */
             Column(
-                Modifier
+                reveal
                     .widthIn(min = anchorWidthDp, max = menuMaxWidthDp)
+                    .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
                     .heightIn(max = menuHeightDp)
                     .background(Color(0xFF232A32), RoundedCornerShape(4.dp))
                     .border(1.dp, PanelBorder, RoundedCornerShape(4.dp))
@@ -2935,7 +2950,6 @@ fun MachinePicker(
             anchorBottomPx = anchorBottomPx,
             anchorWidthPx = anchorWidthPx,
             maxMenuHeightDp = 420.dp,
-            minMenuHeightDp = 160.dp,
         ) {
             /* 当前跑的是本地 ROM 时，列表最上面多出「本地 ROM」一组（对齐 Web 版
                SlideSelect 的 group: '本地 ROM'）。只显示当前这个文件名。 */
@@ -2949,6 +2963,7 @@ fun MachinePicker(
                 )
                 Row(
                     Modifier
+                        .fillMaxWidth()
                         .clickable { expanded = false }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2972,6 +2987,7 @@ fun MachinePicker(
                 for (entry in groupEntries) {
                     Row(
                         Modifier
+                            .fillMaxWidth()
                             .clickable {
                                 expanded = false
                                 onPicked(entry)

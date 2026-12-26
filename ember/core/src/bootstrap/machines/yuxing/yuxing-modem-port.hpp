@@ -42,7 +42,7 @@ class YuxingModemPort final : public contracts::hardware::BusDevice, private con
   std::deque<std::uint8_t> incoming_;
   std::deque<std::uint8_t> sent_;
   std::deque<std::vector<std::uint8_t>> calls_;
-  std::uint8_t previousWrite_{0xff};
+  bool mouseLowPending_{false};
   bool mouseClock_{false};
   unsigned noticeByte_{0};
   unsigned noticeRead_{0};

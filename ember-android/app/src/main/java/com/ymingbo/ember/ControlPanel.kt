@@ -1039,6 +1039,7 @@ internal fun SlotPanel(controller: EmulatorController) {
                                 color = Color(0xFFECF1F6),
                                 fontSize = 12.sp,
                                 modifier = Modifier
+                                    .fillMaxWidth()
                                     .clickable {
                                         expanded = false
                                         if (row.card != null) {
@@ -1056,6 +1057,7 @@ internal fun SlotPanel(controller: EmulatorController) {
                                     color = if (selected) Color(0xFFFFC857) else Color(0xFFECF1F6),
                                     fontSize = 12.sp,
                                     modifier = Modifier
+                                        .fillMaxWidth()
                                         .clickable {
                                             expanded = false
                                             val ok = if (choice.kind == "rom" && choice.file != null)
@@ -1075,6 +1077,7 @@ internal fun SlotPanel(controller: EmulatorController) {
                                     color = Color(0xFFECF1F6),
                                     fontSize = 12.sp,
                                     modifier = Modifier
+                                        .fillMaxWidth()
                                         .clickable {
                                             expanded = false
                                             pendingSlot = row.slot
