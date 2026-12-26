@@ -41,10 +41,10 @@ android {
         minSdk 24
         targetSdk 34
         // versionCode 独立递增，保证可覆盖安装旧安卓版。
-        versionCode 233
-        versionName '1.5.3'
+        versionCode 234
+        versionName '1.5.4'
         // 关于弹窗显示的版本号。与 versionName 同源，改版本号只需改上面两行。
-        buildConfigField 'String', 'APP_VERSION', '"1.5.3"'
+        buildConfigField 'String', 'APP_VERSION', '"1.5.4"'
         /* 正式发布标志（BUILD_RELEASE）—— P1-8 后改为按变体注入，见 buildTypes：
          *   release 变体 → "1"（正式版，关于框只显示 1.5.2）
          *   debug 变体   → "0"（测试版，关于框显示 1.5.2-test-v{versionCode}）
