@@ -264,12 +264,12 @@ struct EmberEmulator {
 
 namespace {
 
-/* 🔴 2026-12-24 二手审查 P2-2：加载输入的大小上限（先生定：软盘 3M、ROM 8M、磁带 50M，
- *   超限直接报错拒绝）。取值依据（2026-12-24 实测）：现有软盘镜像 1,474,560 字节、
+/* 加载输入的大小上限：软盘 3M、ROM 8M、磁带 50M，超限直接报错拒绝。
+ *   取值依据（实测）：现有软盘镜像 1,474,560 字节、
  *   最大 ROM 2,097,152 字节；磁带按 96kHz 单声道 16 位 PCM（约 192KB/秒）算 50 MB ≈ 4 分 33 秒。
  *
- * 原来三个加载入口对 size 不做任何上限检查，调用方传超大 buffer 就会按 size 分配 vector。
- * 现在各自在进入实现前查一次，超限返回 -1 并在 lastError 里写明拒绝原因。 */
+ * 三个加载入口都必须查上限：不查的话调用方传超大 buffer 就会按 size 分配 vector。
+ * 各自在进入实现前查一次，超限返回 -1 并在 lastError 里写明拒绝原因。 */
 constexpr size_t kMaxRomBytes = 8u * 1024u * 1024u;
 constexpr size_t kMaxFloppyBytes = 3u * 1024u * 1024u;
 constexpr size_t kMaxTapeBytes = 50u * 1024u * 1024u;
@@ -298,7 +298,7 @@ int catchAll(EmberEmulator* emu, F&& fn) {
   }
 }
 
-/* 🔴 2026-12-24 第三方审查 P2-7：带返回值的 catchAll。
+/* 带返回值的 catchAll。
  *
  * 外设接口（软驱、打印机）的返回值有各自语义（如 -2 = 无此驱动器），
  * 不能直接用 catchAll 的 0/1/2/3。这个模板把「调用」包进 try，
@@ -597,11 +597,10 @@ EmberEmulator* ember_create_with_plugin_dir(const char* pluginDirectory) {
 
     return emu;
   } catch (const std::exception& e) {
-    /* 🔴 2026-12-24 二手审查 P1-5：创建失败必须返回 nullptr，不能再把半成品返回给调用方。
-     *
-     * 原来 catch 里只写 lastError 就 return emu —— 调用方拿到一个「创建失败」的对象，
+    /* 创建失败必须返回 nullptr，不能把半成品返回给调用方：
+     * 若 catch 里只写 lastError 就 return emu —— 调用方拿到一个「创建失败」的对象，
      * 还得靠后续每个接口单独判空才不崩；而且 lastError 挂在那个对象上，对象一销毁就没了。
-     * 现在失败就 delete 掉返回 nullptr，调用方（wasm_bindings / JNI）按空句柄处理。 */
+     * 所以失败就 delete 掉返回 nullptr，调用方（wasm_bindings / JNI）按空句柄处理。 */
     emu->lastError = std::string("Failed to create emulator: ") + e.what();
     g_createError = emu->lastError;
     delete emu;
@@ -913,7 +912,7 @@ uint32_t ember_get_frame_height(EmberEmulator* emu) {
   return emu->machine->frame().height;
 }
 
-/* 🔴 2026-12-19 必须包 catchAll，否则会**闪退**。
+/* 必须包 catchAll，否则会**闪退**。
  *
  * 各机型 setButtons 对越界端口是**抛异常**而非返回错误：
  *   bbg   「步步高只有 1 个手柄口，编号为 0」
@@ -1122,7 +1121,7 @@ int ember_import_card_rom(EmberEmulator* emu, const char* fileName, const uint8_
 // 鼠标
 // ============================================================================
 
-/* 🔴 2026-12-24 二手审查 P3-11：hasPointer 必须由调用方显式传，不再从坐标反推。
+/* hasPointer 必须由调用方显式传，不从坐标反推。
  *
  * 旧写法 mouse.hasPointer = (x >= 0 && y >= 0) 有两个问题：
  *   ①「两套真相」——前端已经知道自己有没有 Pointer Lock（有没有绝对坐标），
@@ -1209,9 +1208,9 @@ uint8_t* ember_save_state(EmberEmulator* emu, size_t* outSize) {
   if (rc != 0 || holder == nullptr) return nullptr;
   const size_t size = holder->size();
 
-  /* 🔴 2026-12-24 第三方审查 P0-1：分配器必须与释放入口一致。
+  /* 分配器必须与释放入口一致：
      ember_free() 内部是 std::free（见上），头文件也写明「用完要用 ember_free 释放」。
-     这里以前用 new uint8_t[] —— 与 std::free 不是同一个分配器，在 libstdc++/libc++ 上
+     不能用 new uint8_t[] —— 与 std::free 不是同一个分配器，在 libstdc++/libc++ 上
      通常表现为静默的堆元数据破坏或 double free。统一到 std::malloc。 */
   auto* raw = static_cast<std::uint8_t*>(std::malloc(size == 0 ? 1 : size));
   if (raw == nullptr) {
@@ -1409,8 +1408,7 @@ uint32_t ember_floppy_writes(EmberEmulator* emu, unsigned index) {
 
 /* 新版 PrinterControl 不再暴露打印头横向偏移（纸面由 WebPrinterOutput
    自己排版），本地 C API 保留函数但恒为 0，避免调用方拿不到接口。
-   🔴 2026-12-24 第三方审查 P3-2：原来写的是 `control != nullptr ? 0 : 0`，
-   两个分支一模一样，读代码的人会以为这里有逻辑。直接 return 0。 */
+   写 `control != nullptr ? 0 : 0` 两个分支一模一样，读代码的人会以为这里有逻辑。直接 return 0。 */
 int ember_printer_head_offset(EmberEmulator* /*emu*/) {
   return 0;
 }

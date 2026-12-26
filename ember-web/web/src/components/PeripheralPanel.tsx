@@ -2,6 +2,7 @@ import { createPrinterPdf, downloadPrint, drawPrinterPage } from './printerExpor
 import { useRef, useState, useEffect } from 'react';
 import type { BuiltinFloppy, FloppyDriveState, PrinterPageInfo } from '../types/ember';
 import { FloppyDrive } from './FloppyDrive';
+import { SlideSelect } from './SlideSelect';
 import { uiSfx } from '../audio/uiSfx';
 import './PeripheralHardware.css';
 
@@ -337,18 +338,20 @@ export function PeripheralPanel({
               </div>
               <div className="printer-deck">
                 <div className="printer-settings">
-                  <label>型号<select className="periph-select" value={printerModel}
-                    onChange={e => onPrinterSetModel(Number(e.target.value))}>
-                    <option value={0}>不接</option>
-                    <option value={1}>9 针</option>
-                    <option value={2}>24 针</option>
-                  </select></label>
-                  <label>纸张<select className="periph-select" value={printerModel === 2 ? printerPaper : 0}
-                    onChange={e => onPrinterSetPaper(Number(e.target.value))} disabled={printerModel !== 2}
-                    title={printerModel !== 2 ? '宽行仅适用于 24 针打印机' : undefined}>
-                    <option value={0}>窄行 80 列</option>
-                    <option value={1}>宽行 136 列</option>
-                  </select></label>
+                  <label>型号<SlideSelect className="periph-select" value={String(printerModel)}
+                    options={[
+                      { value: '0', label: '不接' },
+                      { value: '1', label: '9 针' },
+                      { value: '2', label: '24 针' },
+                    ]}
+                    onChange={v => onPrinterSetModel(Number(v))} /></label>
+                  <label>纸张<SlideSelect className="periph-select" value={String(printerModel === 2 ? printerPaper : 0)}
+                    options={[
+                      { value: '0', label: '窄行 80 列' },
+                      { value: '1', label: '宽行 136 列' },
+                    ]}
+                    onChange={v => onPrinterSetPaper(Number(v))} disabled={printerModel !== 2}
+                    title={printerModel !== 2 ? '宽行仅适用于 24 针打印机' : undefined} /></label>
                 </div>
                 <div className="hardware-keys">
                   <button type="button" className="hardware-key" onClick={() => {

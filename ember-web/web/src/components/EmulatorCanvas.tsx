@@ -369,9 +369,7 @@ export function EmulatorCanvas({
       try {
         if (!document.fullscreenElement && typeof canvas.requestFullscreen === 'function') {
           const fs = canvas.requestFullscreen() as unknown as Promise<void> | undefined;
-          if (fs && typeof fs.catch === 'function') fs.catch((err) => {
-            if (import.meta.env.DEV) console.warn('[capture] fullscreen 被拒：', err?.message ?? err);
-          });
+          if (fs && typeof fs.catch === 'function') fs.catch(() => {});
         }
       } catch { /* 全屏失败就退化：Esc 仍按浏览器默认行为 */
       }

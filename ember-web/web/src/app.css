@@ -921,11 +921,10 @@ body {
   }
 
   .brand-name {
-    /* 手机上**不再缩小字号**（2026-12-10 先生反馈"移动端文字太小"）。
+    /* 手机上**不缩小字号**（小字号看着偏小）。
 
-       原因：logo 在移动端一直是 18px（断点里从没改过），而品牌名被我
-       一路砍到 8px，于是「标题/logo」的比例从 PC 的 0.78 掉到 0.39 ——
-       正好差一倍，所以看着明显偏小。
+       原因：logo 在移动端是 18px，品牌名若砍到 8px，「标题/logo」的比例
+       就从 PC 的 0.78 掉到 0.39 —— 正好差一倍。
 
        要还原 PC 端那个比例，标题的**字形高**要 ≈ 14px。点阵字体
        字号必须是 8 的整数倍（8/16/24），8px 只剩 7px 高、太小，
@@ -1137,8 +1136,7 @@ body {
 }
 
 .color-cycle-swatch {
-  /* 2026-12-23 先生反馈图标太小：8px → 12px（与按钮 11px 字号相当），
-     圆角 2px → 3px 同步放大比例。 */
+  /* 图标 12px（与按钮 11px 字号相当），圆角 3px 同步放大比例。 */
   width: 12px;
   height: 12px;
   flex: 0 0 auto;
@@ -1170,8 +1168,8 @@ body {
 }
 
 /* 当前 ROM 那一行：来源标签 + 文件名。
-   标签做成圆角小 pill，和文件名之间留出间隔 —— 之前写成「本地文件：xxx」
-   一整串同色文字，标签和名字糊在一起，扫一眼分不清哪部分是来源、哪部分是文件名。 */
+   标签做成圆角小 pill，和文件名之间留出间隔 —— 一整串同色文字会让标签和名字
+   糊在一起，扫一眼分不清哪部分是来源、哪部分是文件名。 */
 .rom-line {
   display: flex;
   align-items: center;
@@ -1307,14 +1305,11 @@ body {
   border-radius: 1px;
   background: linear-gradient(180deg, #545b61, #2e343a);
   box-shadow: inset 0 1px 0 #6b7278, 0 1px 2px rgba(0, 0, 0, 0.8);
-  /* 平滑滑过去，不再是两步跳变。
-     原来用 steps(2, end) 想在 0.13s 里模拟真机拨杆「咔一下到位」，
-     但这台机器的开关是带阻尼的滑动件，两步跳看着像卡了两下 ——
-     用户反馈「不丝滑」就是它。
+  /* 平滑滑过去（不能用 steps(2, end) 两步跳变：这台机器的开关是带阻尼的滑动件，
+     两步跳看着像卡了两下）。
      缓动选 cubic-bezier(.32,.72,0,1)：起步快、尾巴带一点柔和的收束，
-     像拨杆被手指推到位后轻轻停住，不是生硬地「啪」停在终点。
-     background 跟着一起过渡（灰 → 琥珀），只改颜色不改尺寸，
-     不会触发重排。 */
+     像拨杆被手指推到位后轻轻停住。
+     background 跟着一起过渡（灰 → 琥珀），只改颜色不改尺寸，不会触发重排。 */
   transition:
     transform 0.22s cubic-bezier(0.32, 0.72, 0, 1),
     background 0.22s cubic-bezier(0.32, 0.72, 0, 1),
@@ -1622,9 +1617,9 @@ body {
      蓝    已加载、可以开机
      绿    已开机、正在跑
      暗绿  已开机但暂停（比运行态沉一档，一眼区分「开着」和「在跑」） */
-/* 没加载 ROM 时的「灰蓝」。
-   原来用 --bg-inset（#21262d）是纯中性灰，偏暖，看不出蓝调；
-   这里直接给带蓝的深色，和蓝色待机态、绿色运行态同属一个色系递进。 */
+/* 没加载 ROM 时的「灰蓝」：直接给带蓝的深色
+   （--bg-inset 是纯中性灰偏暖，看不出蓝调），和蓝色待机态、绿色运行态
+   同属一个色系递进。 */
 .power-btn.is-off {
   /* 状态色用**半透明叠加**，不要用实色盖住键帽。
      实色背景会把 .btn 的 inset 顶部高光和底部暗部整个盖掉，
@@ -1996,11 +1991,9 @@ input[type='range'] {
 
 .periph-printview canvas {
   display: block;
-  /* 🔴 2026-12-23 先生：「输出的打印纸应该跟进纸器的宽度一致」+ 更正：
-     「我的意思是让打印预览宽度跟打孔纸宽度一致，你不要又理解偏了哦」。
-     打孔纸 .printer-sheet 的宽度是它父容器（.printer-feed）的 70%，
-     所以这里也取 70% —— 预览纸宽度就与打孔纸一致（原来 width:auto 按位图固有尺寸
-     显示，比打孔纸宽）。 */
+  /* 打印预览宽度与打孔纸一致：打孔纸 .printer-sheet 的宽度是它父容器
+     （.printer-feed）的 70%，所以这里也取 70%
+     （width:auto 会按位图固有尺寸显示，比打孔纸宽）。 */
   width: 70%;
   height: auto;
   max-width: 100%;
@@ -2113,10 +2106,10 @@ input[type='range'] {
    .drawer 是 position:fixed 的独立层，写在 .stage 上的变量它继承不到，
    所以由 App 用 ResizeObserver 实测 .bottom-stack 的高度后写到根节点。
 
-   不再硬编码任何数字：以前把「手柄 131px / 键盘 86px / 底栏 24px」
-   分别写死再 calc 相加，只要多一条栏或者哪条栏高度变了就必然算错，
+   不能硬编码任何数字：把「手柄 131px / 键盘 86px / 底栏 24px」分别写死再
+   calc 相加，只要多一条栏或者哪条栏高度变了就必然算错，
    表现为把手插进键盘栏里、或者键盘栏压住手柄。
-   现在无论几条栏、各自多高，读到的都是实测总高度。 */
+   无论几条栏、各自多高，读到的都是实测总高度。 */
 
 
 /* PC 端手柄**左对齐**（跟着底栏左边，和顶栏控件同一列起点）；
@@ -2785,7 +2778,7 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 
   /* 面板是绝对定位层，叠在把手之上，收起时整体滑到容器下方之外。
      动画只用 transform —— 只有 transform / opacity 能在合成层上跑，
-     不触发重排重绘；之前用 max-height，每帧都要重算布局，手机上必掉帧。 */
+     不触发重排重绘；用 max-height 每帧都要重算布局，手机上必掉帧。 */
   .sidebar {
     position: absolute;
     left: 0;
@@ -2803,16 +2796,14 @@ html:not([data-kb-capable="1"]) .topbar-kb {
        展开时由 App 实测写入 --panel-max-h：
          · 画面下方空隙宽裕 → 只长到空隙里，不盖住电视机
          · 空隙紧张 → 变量被移除，退回 62vh，向上覆盖画面
-       收起时必须沿用同一个值 —— 以前只写在 .sidebar.open 上，
+       收起时必须沿用同一个值 —— 只写在 .sidebar.open 上的话，
        收起时退回 62vh，面板高度一下子从「空隙高度」涨回「内容高度」，
        多出来的那截从把手下面冒出来一闪而过（实测 160px → 347px）。
        默认值写在 var() 第二参数上，作为变量未定义时的兜底。 */
     max-height: var(--panel-max-h, 62vh);
     pointer-events: none;
     padding: 0;
-    /* 独立悬浮卡片：四角圆角 + 全边框。
-       以前上沿圆角/边框归把手，是「把手+面板拼成一块」的思路；
-       现在两者是分离的两张卡，各自都要完整。 */
+    /* 独立悬浮卡片：四角圆角 + 全边框（与把手是分离的两张卡，各自都要完整）。 */
     border: 1px solid var(--seam-line);
     border-radius: 8px;
     overflow: hidden;
@@ -2821,16 +2812,9 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     background: var(--bg-surface-a72);
     backdrop-filter: blur(14px) saturate(140%);
     -webkit-backdrop-filter: blur(14px) saturate(140%);
-    /* 收起：只滑自身高度 + 8px 缝，正好藏到底栏后面。
-       以前是 100% + 100vh（滑出整个视口）—— 那套位移是为「独立把手条」设计的：
-       面板得从把手下面滑出来，视觉上就是从屏幕最底部往上窜、穿过底栏。
-       现在入口挪到底栏按钮，面板只在自己那块空间里上下，
-       滑 own height 就够，不会经过底栏。 */
-    /* 位移 = 自身高度 + 容器底到面板底那段缝（8px）+ 自身 1px 边框，
-       少了这 1px 面板会从底栏上沿露出圆角边缘。 */
     /* 收起：必须滑到**整个视口之外**。
-       面板只在自身那块空间里滑动时，位移算成「自身高度 + 缝隙」只能把顶边
-       藏到底栏后面，面板大部分仍然留在屏幕里、从底栏下方露出来
+       位移若只算「自身高度 + 缝隙」，只能把顶边藏到底栏后面，
+       面板大部分仍然留在屏幕里、从底栏下方露出来
        （实测收起后 836~1233 这段还在可视区内）。
        加上 100vh 保证整块滑出：无论面板多高、视口多高，都一定跑干净。 */
     transform: translateY(calc(100% + 17px + 100vh));
@@ -2839,8 +2823,8 @@ html:not([data-kb-capable="1"]) .topbar-kb {
        比 ease-out 更贴手；收起 0.32s 利落，展开 0.42s 稍慢更稳重。
 
        只过渡 transform，**不做淡入淡出**：面板靠滑进滑出已经足够干脆，
-       再叠一层透明度只会让收起过程显得拖沓（原来 opacity 先走 0.24s，
-       比 0.32s 的位移先结束，两者不同步，看着像「先淡一半再滑走」）。 */
+       再叠一层透明度只会让收起过程显得拖沓（opacity 0.24s 比 0.32s 的位移
+       先结束，两者不同步，看着像「先淡一半再滑走」）。 */
     transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
     z-index: 20;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.7);
@@ -2901,9 +2885,8 @@ html:not([data-kb-capable="1"]) .topbar-kb {
   }
 
   /* 内容区：收起时禁止交互。
-     以前这里还配了 opacity 过渡，用来避免内容从把手下面漏出来 ——
-     现在面板高度在收起时保持不变（--panel-max-h 在基础样式上生效），
-     transform 一滑就整体移出视口，不会漏，也就不需要淡出了。 */
+     面板高度在收起时保持不变（--panel-max-h 在基础样式上生效），
+     transform 一滑就整体移出视口，不会漏，也不需要 opacity 过渡。 */
   .sidebar:not(.open) .sidebar-body {
     pointer-events: none;
   }
@@ -2957,13 +2940,12 @@ html:not([data-kb-capable="1"]) .topbar-kb {
     white-space: nowrap;
   }
 
-  /* 按下态：**只改 visual，不改布局**。
-     原来是 transform: translateY(1px) + border-bottom-width: 1px。
-     translateY 本身不影响布局，但 border-bottom-width 从 2px 变 1px
-     会让按钮高度少 1px；按钮在底栏这个 flex 行里是 flex 项，
-     高度一变整行就重排 —— 表现就是「点一下面板按钮，底栏轻微移动」。
-     现在改成用 box-shadow 模拟按下：底部那圈 2px 的边框还在（高度不变），
-     只是把内高光换成内阴影、再整体下压 1px 的阴影。视觉上照样是陷进去，
+  /* 按下态：**只改 visual，不改布局**，用 box-shadow 模拟按下。
+     不能用 border-bottom-width（2px → 1px）: 按钮高度少 1px，
+     而按钮在底栏这个 flex 行里是 flex 项，高度一变整行就重排 ——
+     表现为「点一下面板按钮，底栏轻微移动」。
+     用 box-shadow 时底部那圈 2px 的边框还在（高度不变），
+     只是把内高光换成内阴影、再整体下压 1px 的阴影 —— 视觉上照样是陷进去，
      但盒模型一动没动。 */
   .bottombar-panel:active {
     transform: translateY(1px);
@@ -3513,3 +3495,128 @@ html:not([data-kb-capable="1"]) .topbar-kb {
 .software-disk [role=alert] { color: #ffb998; }
 .software-disk-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
 .software-disk-actions button { min-height: 36px; padding: 5px 12px; }
+
+/* ==========================================================================
+   SlideSelect —— 带滑动展开动效的下拉菜单
+   --------------------------------------------------------------------------
+   原生 <select> 的弹出层由浏览器绘制，没法加过渡。这里改成自绘浮层：
+   展开淡入 120ms + 垂直滑入 180ms，收起淡出 110ms + 垂直滑出 140ms，
+   与安卓 SlideMenuPopup 同一套参数与观感。
+
+   触发框沿用原 select 的类名（.machine-select / .slot-select / .periph-select），
+   外观不变，只是把 <select> 换成了 <button>，所以这里只补 button 的复位。
+   ========================================================================== */
+/* 外层只用来建定位上下文；外观类名（.machine-select 等）传给了里面的按钮，
+   所以凹槽质感、字色、字号全照旧生效。
+   宽度按所在容器分别处理：flex 行里靠 flex 伸展（.machine-select/.slot-select
+   自己带的 flex:1 1 auto 落到按钮上不够，得外层也伸展），grid 格子里
+   （.fd-builtin）靠 width:100% 撑满。 */
+.slide-select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  vertical-align: middle;
+}
+
+.fd-builtin .slide-select {
+  width: 100%;
+}
+
+/* 触发框：把 <button> 的浏览器默认样式复位掉，交给外部类名（.machine-select 等）控外观 */
+.slide-select-trigger {
+  appearance: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slide-select-trigger:disabled {
+  cursor: default;
+}
+
+/* 弹出层：fixed 定位，由 JS 算 left/top/width/maxHeight（见 SlideSelect.tsx）。
+   z-index 压在顶栏（40）之上：下拉可能出现在顶栏里，又被抽屉/底栏包围。 */
+.slide-select-menu {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 4px 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+
+  /* 收起动画的起点；由 JS 在 is-open 时叠加到 is-up 的 translateY(-100%) 上。 */
+  opacity: 0;
+  transition: opacity 110ms ease-out, transform 140ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 向下弹：从触发框下方展开 —— 收起时往上缩回（-8px） */
+.slide-select-menu.is-down {
+  transform: translateY(-8px);
+}
+
+/* 向上弹：top 锚在触发框上沿，用 translateY(-100%) 把底边贴上去；
+   收起时从下方缩回 —— 所以是 -100% + 8px。 */
+.slide-select-menu.is-up {
+  transform: translateY(calc(-100% + 8px));
+}
+
+/* 展开终态 */
+.slide-select-menu.is-open {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 120ms ease-out, transform 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.slide-select-menu.is-up.is-open {
+  transform: translateY(-100%);
+}
+
+.slide-select-group + .slide-select-group {
+  margin-top: 2px;
+}
+
+/* 分组标题（对应 <optgroup label>）：琥珀色小字，与安卓 SlideMenuPopup 的「内置 · 分组」一致 */
+.slide-select-group-head {
+  padding: 6px 12px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--warning);
+  letter-spacing: 0.2px;
+}
+
+.slide-select-option {
+  padding: 7px 14px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slide-select-option:hover:not(.is-disabled) {
+  background: var(--bg-inset);
+  color: var(--text-bright);
+}
+
+.slide-select-option.is-selected {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+/* 占位提示项（对应 <option disabled>）：灰斜体，不可选 */
+.slide-select-option.is-disabled {
+  color: var(--text-dim);
+  font-style: italic;
+  cursor: default;
+}

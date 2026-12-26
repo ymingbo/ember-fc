@@ -127,7 +127,7 @@ uint64_t ember_run_frame(EmberEmulator* emu);
 /**
  * 获取帧缓冲（RGBA8）。
  *
- * 🔴 2026-12-24 第三方审查 P3-4：尺寸**随机型变化**，不是固定 256x240。
+ * 尺寸**随机型变化**，不是固定 256x240。
  *   · FC 类：256x240
  *   · 苹果 II 类 / 中华学习机：560x384（video-apple2.hpp:6，每个苹果点占 2x2 像素）
  * 不要按 256x240 分配缓冲 —— 用 ember_framebuffer_width/height 查询。

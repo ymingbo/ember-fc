@@ -73,10 +73,10 @@ object TapeExport {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
 
-            /* 🔴 2026-12-24 第三方审查 P1-7：ParcelFileDescriptor 以前从不 close，
-               每次导出泄漏一个 fd（Android 单进程上限通常 1024，且 StrictMode 会报
-               AFileDescriptorLeak）。用 use 包住，muxer 的 stop/release 在 finally 里，
-               比 use 块更晚执行 —— 所以 muxer 在 finally 释放时 fd 还开着，顺序安全。 */
+            /* ParcelFileDescriptor 必须用 use 包住：
+               不 close 的话每次导出泄漏一个 fd（Android 单进程上限通常 1024，
+               且 StrictMode 会报 AFileDescriptorLeak）。
+               muxer 的 stop/release 在 finally 里，比 use 块更晚执行 —— 所以释放时 fd 还开着。 */
             val fd = context.contentResolver.openFileDescriptor(uri, "w")
                 ?: return "无法写入文件"
             fd.use { pfd ->
@@ -89,11 +89,10 @@ object TapeExport {
             val bufferInfo = MediaCodec.BufferInfo()
             var offset = 0
             var inputDone = false
-            /* 🔴 2026-12-24 二手审查 P1-7b（上一轮 P1-7 的整改回归）：
-               上一轮顺手加的 60 秒上限是**静默截断** —— 核心 ember_tape_get_recording
-               返回整段录音且无上限，Web 侧 tapeMp3.ts 也是遍历 samples.length 全量，
-               安卓只编前 60 秒、导出成功后还调 markTapeExported 让界面显示「已导出」。
-               录 3 分钟只导出 60 秒且没有任何提示 → 已删除该上限，与 Web 口径一致。
+            /* 不能加 60 秒上限（那会是**静默截断**）：
+               核心 ember_tape_get_recording 返回整段录音且无上限，
+               Web 侧 tapeMp3.ts 也是遍历 samples.length 全量 —— 只编前 60 秒
+               却仍调 markTapeExported 显示「已导出」，录 3 分钟只导出 60 秒还没提示。
                死循环防护不靠截断：终止只由 offset 走完 samples.size 与编码器 EOS 决定。 */
 
             while (true) {
@@ -103,8 +102,8 @@ object TapeExport {
                     if (inIndex >= 0) {
                         val inBuf = codec.getInputBuffer(inIndex)
                         if (inBuf == null) {
-                            /* 🔴 P1-7：getInputBuffer 返回 null 是**瞬态**（编码器还没给 buffer），
-                               以前直接落进 else 分支发 EOS —— 录音被截断还没有任何错误提示。
+                            /* getInputBuffer 返回 null 是**瞬态**（编码器还没给 buffer），
+                               不能直接落进 else 分支发 EOS —— 那会截断录音且没有任何错误提示。
                                空提交一帧，下一轮再取；真正的 EOS 只由 offset 决定。 */
                             codec.queueInputBuffer(inIndex, 0, 0, 0, 0)
                         } else if (offset < samples.size) {

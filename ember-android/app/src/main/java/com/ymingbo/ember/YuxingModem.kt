@@ -241,11 +241,10 @@ class YuxingModem(
             dialing = true
             status("正在拨号…", false)
             dialTimer = true
-            // 🔴 2026-12-19 修「拨号又卡住」：
-            // 原来用 handler.postDelayed —— 它绑在**模拟线程的 Looper** 上。
+            // 看门狗不能用 handler.postDelayed —— 它绑在**模拟线程的 Looper** 上，
             // 跑帧密集或核心卡顿时这个回调会迟迟不执行，于是状态永远停在
             // 「正在拨号…」，连超时兜底都失效。
-            // 改用独立 Timer 线程：不管模拟线程多卡，4 秒到点一定把 dialing 打破。
+            // 用独立 Timer 线程：不管模拟线程多卡，4 秒到点一定把 dialing 打破。
             dialWatchdog.schedule(object : java.util.TimerTask() {
                 override fun run() {
                     // 只在这一轮拨号还没结束（socket 仍是拨号时那个）时才兜底。
@@ -270,8 +269,7 @@ class YuxingModem(
     /**
      * 拨号握手音。
      *
-     * 🔴 2026-12-19：先生反馈「拨号音一直没接上」—— 安卓此前根本没有这个音。
-     * Web 版在拨号时调 `this.sound?.dial()`（yuxingLocalModem.ts:329），
+     * 拨号时要有握手音：Web 版在拨号时调 `this.sound?.dial()`（yuxingLocalModem.ts:329），
      * 挂断时调 `this.sound?.stop()`（同文件 501 行），两边现在对齐。
      */
     private val sound = ModemSound()
@@ -292,7 +290,6 @@ class YuxingModem(
     }.getOrDefault("https://ms.ymingbo.cn")
 
     private fun dialRemote() {
-        // 🔴 2026-12-18 修「modem 连不上，提示没有载波信号」：
         // 服务端 modem 端点（web_server.py modem()）第一件事就是校验 Origin 请求头，
         // origin 不在白名单直接 HTTP 403（"Emulator origin is not allowed"）。
         // 浏览器建 WebSocket 会自动带 Origin，所以 Web 版正常；
@@ -308,11 +305,11 @@ class YuxingModem(
             .build()
         val ws = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                /* 🔴 2026-12-24 第三方审查 P1-6：protocol 以前在 OkHttp 回调线程上直接写，
-                 * 却在模拟线程里读（supportsTransfer()/canChat() 等），既非 @Volatile
-                 * 也没走 handler —— JMM 下模拟线程可能长期读到旧值 ""
+                /* protocol 必须投递到 handler 写：
+                 * 若在 OkHttp 回调线程上直接写、却在模拟线程里读（supportsTransfer()/canChat() 等），
+                 * 既非 @Volatile 也没走 handler —— JMM 下模拟线程可能长期读到旧值 ""
                  * （表现为「连上了但传输功能一直不出现」）。
-                 * 同文件 onMessage/onBinary/onFailure 都规规矩矩投递到 handler，这里保持一致。 */
+                 * 同文件 onMessage/onBinary/onFailure 都投递到 handler，这里保持一致。 */
                 val proto = response.header("Sec-WebSocket-Protocol") ?: ""
                 handler.post {
                     if (webSocket === socket) {

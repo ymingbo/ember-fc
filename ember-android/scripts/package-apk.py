@@ -9,14 +9,14 @@
 #
 #   默认输出到项目根的 dist-packages/ 目录。
 #
-#   🔴 命名规范（2026-12-22 先生明确统一，工作区发送用）：
+#   命名规范（工作区发送用）：
 #     正式包  EmberFC-android-v{版本号}.apk
 #             例：EmberFC-android-v1.5.1.apk
 #     测试包  EmberFC-android-v{版本号}-test-v{versionCode}.apk
 #             例：EmberFC-android-v1.5.1-test-v131.apk
 #             版本号取 app/build.gradle 的 versionName，v 号取 versionCode。
 #
-#     **这套命名只用于工作区打包发给先生**；发布到仓库的格式不变，
+#     **这套命名只用于工作区打包**；发布到仓库的格式不变，
 #     仍走 publish_submit.py 的既有发布标准。
 #
 #   versionCode 单独取，是为了让安卓包能「覆盖安装」——安卓要求
@@ -69,8 +69,7 @@ def read_build_type() -> str | None:
 
 
 def main() -> None:
-    # P1-8（2026-12-24 先生拍板：改用 release 变体 + 接受混淆）：
-    # 从此 APK 一律来自 release 变体（有签名配置、走 R8 混淆）。
+    # APK 一律来自 release 变体（有签名配置、走 R8 混淆）。
     #   --release  → 正式包（BUILD_RELEASE=1，不带 -test 后缀）
     #   无参数     → 测试包（BUILD_RELEASE=0，带 -test-vN 后缀）；
     #                构建时用 `EMBER_TEST=1 ./gradlew assembleRelease`
@@ -88,7 +87,7 @@ def main() -> None:
 
     version_name, version_code = read_gradle_versions()
 
-    # 开发/测试包带上 v 号；正式包不带（先生 2026-12-22 定的规范）。
+    # 开发/测试包带上 v 号；正式包不带。
     # 防呆：正式包必须是 BUILD_RELEASE="1" 构建的（否则关于框显示测试版号）；
     # 测试包（release 变体）必须是 BUILD_RELEASE="0"（EMBER_TEST=1 构建）。
     build_release = read_build_release(variant)

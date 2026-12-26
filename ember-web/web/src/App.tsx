@@ -10,6 +10,7 @@ import { OnScreenController } from './components/OnScreenController';
 import { PeripheralPanel } from './components/PeripheralPanel';
 import { VirtualKeyboard, type VirtualKeyboardHandle } from './components/VirtualKeyboard';
 import { AboutDialog } from './components/AboutDialog';
+import { SlideSelect } from './components/SlideSelect';
 import { uiSfx, setUiSfxMuted } from './audio/uiSfx';
 import { Fader, Lever, Seg } from './components/RetroControls';
 
@@ -125,7 +126,7 @@ const RELEASE_VERSION: string = '1.5.3';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.17.56';
+export const WORK_VERSION: string = '3.17.61';
 
 /**
  * 关于框里显示的版本串（先生 2026-12-22 定）。
@@ -1353,14 +1354,13 @@ export default function App() {
             <div className="panel">
               <h3 className="panel-title">渲染</h3>
               <div className="panel-row">
-                <select className="periph-select" aria-label="画面渲染模式" value={renderMode}
-                  onChange={(event) => {
-                    const next = event.currentTarget.value as RenderMode;
+                <SlideSelect className="periph-select" ariaLabel="画面渲染模式" value={renderMode}
+                  options={Object.entries(renderModeLabels).map(([key, label]) => ({ value: key, label }))}
+                  onChange={(value) => {
+                    const next = value as RenderMode;
                     setRenderMode(next);
                     storeDisplayPreference('ember-web.renderMode', next);
-                  }}>
-                  {Object.entries(renderModeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                </select>
+                  }} />
                 <button type="button" className={`btn color-cycle color-${screenColor}`}
                   aria-label="循环切换画面色彩" title="点击循环切换：彩色、绿屏、黑白"
                   onClick={() => {
@@ -1485,46 +1485,25 @@ export default function App() {
           <div className="panel">
             <h3 className="panel-title">机型/卡带</h3>
             <div className="machine-select-row">
-              <select
+              <SlideSelect
                 className="machine-select"
                 value={selectedMachine}
-                onChange={(e) => handleMachinePick(e.target.value)}
+                onChange={(value) => handleMachinePick(value)}
                 disabled={bootingId !== null}
-                aria-label="选择机型"
-              >
-                {/* 占位提示项。没有它，value 为空串时不匹配任何 option，
-                    浏览器会把 selectedIndex 归 0，初始状态看着像「已经选中了裕兴」。
-                    disabled 让用户展开列表后不能选回这一项 —— 它只是提示，不是选项。
-                    加载 ROM 后也留着，列表结构保持稳定，不会因为选了东西就少一行。 */}
-                <option value="" disabled>
-                  请选择机型或卡带
-                </option>
-                {/* 正在跑本地文件时，把实际文件名作为当前项放在分隔线上面。
-                    没有它，下拉框会一直显示上次选的内置机型名，与实际运行的
-                    ROM 完全对不上。用 optgroup 当分隔线：它本身就是一条带标题的
-                    分隔，标题写「本地 ROM」，下面挂的就是本机加载过的那张卡。
-                    没加载本地文件时这一组整个不渲染，分隔线也就不出现。 */}
-                {loadedFromLocal && state.romName && (
-                  <optgroup label="本地 ROM">
-                    <option value={OPTION_LOCAL_ROM}>{state.romName}</option>
-                  </optgroup>
-                )}
-                {/* 内置机型各品牌分组。标题加「内置 ·」前缀，和上面「本地 ROM」组
-                    形成明确对照 —— 否则两组标题看起来是平级的，读不出归属。
-                    optgroup 不能嵌套，所以没法再套一层「内置机型」总标题，
-                    只能靠每个分组标题都带前缀来表达。 */}
-                {machineGroups.map((g) => (
-                  <optgroup key={g} label={`内置 · ${g}`}>
-                    {machines
+                ariaLabel="选择机型"
+                options={[
+                  /* 占位提示项：value 为空串，disabled 让用户展开列表后不能选回它。 */
+                  { value: '', label: '请选择机型或卡带', disabled: true },
+                  ...(loadedFromLocal && state.romName
+                    ? [{ value: OPTION_LOCAL_ROM, label: state.romName, group: '本地 ROM' }]
+                    : []),
+                  ...machineGroups.flatMap((g) =>
+                    machines
                       .filter((m) => m.group === g)
-                      .map((m) => (
-                        <option key={m.file} value={m.file} title={m.desc}>
-                          {m.label}
-                        </option>
-                      ))}
-                  </optgroup>
-                ))}
-              </select>
+                      .map((m) => ({ value: m.file, label: m.label, group: `内置 · ${g}`, title: m.desc })),
+                  ),
+                ]}
+              />
               {/* 浏览本地 ROM 做成下拉框旁边的按钮：原先藏在选项列表底部，
                   用户要先展开、再滚到底才能找到，而且选中后还得退回原选项。 */}
               <button
@@ -1585,11 +1564,19 @@ export default function App() {
                 {slotList.map((slot) => (
                   <div className="slot-row" key={slot.slot}>
                     <span className="slot-no">槽 {slot.slot}</span>
-                    <select
+                    <SlideSelect
                       className="slot-select"
+                      ariaLabel={`槽 ${slot.slot} 插卡`}
                       value={slot.card ? (slot.card.kind === 'rom' ? `rom:${slot.card.file ?? ''}` : slot.card.card ?? '') : ''}
-                      onChange={(e) => {
-                        const value = e.target.value;
+                      options={[
+                        { value: '', label: '空' },
+                        ...slot.choices.map((choice) => ({
+                          value: choice.kind === 'rom' ? `rom:${choice.file ?? ''}` : choice.card ?? '',
+                          label: choice.name,
+                        })),
+                        ...(slot.acceptsRomCards ? [{ value: '__import__', label: '选择卡 ROM…' }] : []),
+                      ]}
+                      onChange={(value) => {
                         if (value === '') {
                           if (slot.card) handleRemoveCard(slot.slot);
                           return;
@@ -1607,19 +1594,7 @@ export default function App() {
                           if (choice) handleInsertCard(slot.slot, choice);
                         }
                       }}
-                      aria-label={`槽 ${slot.slot} 插卡`}
-                    >
-                      <option value="">空</option>
-                      {slot.choices.map((choice) => (
-                        <option
-                          key={choice.kind === 'rom' ? `rom:${choice.file}` : `builtin:${choice.card}`}
-                          value={choice.kind === 'rom' ? `rom:${choice.file ?? ''}` : choice.card ?? ''}
-                        >
-                          {choice.name}
-                        </option>
-                      ))}
-                      {slot.acceptsRomCards && <option value="__import__">选择卡 ROM…</option>}
-                    </select>
+                    />
                   </div>
                 ))}
               </div>

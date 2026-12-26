@@ -1,7 +1,6 @@
 package com.ymingbo.ember
 
 import android.opengl.GLES20
-import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -79,11 +78,6 @@ class PanelMeshGpu private constructor(
                 mesh.idx.size * 2, ib, GLES20.GL_STATIC_DRAW,
             )
 
-            Log.i(
-                TAG,
-                "面板已上传：${mesh.verts.size / 3} 顶点，${mesh.count / 3} 三角形，" +
-                    "控件=${mesh.controls.map { it.id }}",
-            )
             return PanelMeshGpu(posBuf, normBuf, colorBuf, idxBuf, mesh.count, mesh.controls)
         }
 

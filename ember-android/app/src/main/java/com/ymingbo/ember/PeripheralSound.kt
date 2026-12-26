@@ -49,15 +49,14 @@ class PeripheralSound(context: Context) {
     /**
      * 各声道「当前这一条音」的令牌。
      *
-     * 🔴 2026-12-18（第二版）软驱声音停不下来，根因就在这里，记清楚：
-     *   上一版用 HashSet<String> 表示活跃，靠 `channel in active` 让循环退出。
-     *   但 start() 跑在**单线程 executor** 上，马达循环一旦进去就一直在写；
-     *   而 fade() 只是从集合里删名字 + pause 一下 track —— 循环**下一轮又会
-     *   把 track 写满并继续播**，而且它永远占着 executor，后面的写入音/寻道音
-     *   全部排队出不来。听起来就是「读盘结束了，声音还在响」。
-     *
-     * 现在每个声道持有一个自增令牌：start() 生成新令牌占位，循环每轮比对
+     * 每个声道持有一个自增令牌：start() 生成新令牌占位，循环每轮比对
      * 「我的令牌还是不是当前令牌」，不是就立刻退出 —— 谁都不能赖着不停。
+     *
+     * 不能用 HashSet<String> 表示活跃让循环靠 `channel in active` 退出：
+     * start() 跑在**单线程 executor** 上，马达循环一旦进去就一直在写；
+     * 而 fade() 只是从集合里删名字 + pause 一下 track —— 循环**下一轮又会
+     * 把 track 写满并继续播**，而且它永远占着 executor，后面的写入音/寻道音
+     * 全部排队出不来（听感就是「读盘结束了，声音还在响」）。
      * track 常驻复用不影响这套判断。
      */
     private val tokens = HashMap<String, Long>()
@@ -74,10 +73,9 @@ class PeripheralSound(context: Context) {
     /**
      * 马达循环专用线程。
      *
-     * 🔴 2026-12-19 修「软驱只剩电机声、没有磁头读盘声」：
-     * 马达音是 loop=true 的**死循环**（靠令牌退出），它一旦跑在单线程 executor 上，
-     * 就把 executor 整个占死 —— 而 `drive()` 的决策、寻道音、写入音全都要排这个线程。
-     * 结果：马达一转，磁头声永远排不上队，听起来就只剩电机嗡嗡响。
+     * 马达音是 loop=true 的**死循环**（靠令牌退出），若跑在单线程 executor 上，
+     * 就把 executor 整个占死 —— 而 `drive()` 的决策、寻道音、写入音全都要排这个线程，
+     * 结果马达一转磁头声永远排不上队（只剩电机嗡嗡响）。
      *
      * Web 版没这个问题：Web Audio 的循环是引擎内部行为，不占 JS 调用栈。
      * 安卓这里给马达单开一条线程，让它跟音效决策彻底分家。
@@ -156,13 +154,11 @@ class PeripheralSound(context: Context) {
     /**
      * 建一个用于某声道的 AudioTrack。
      *
-     * 🔴 2026-12-18 修「软驱声音仍然不同步」：
-     * 之前缓冲写的是 `max(minBuf, sampleRate*2/4)` = 12000 字节 = **250ms**，
-     * 而且**每次触发都新建 track 再 play()** —— 新建要过一遍音频服务握手 + 填满缓冲，
-     * 才真正出声。触发点是对的（已经在帧循环里按帧采样），但声音实际要晚两三百毫秒
-     * 才出来，听感就是「跟动作对不上」。
+     * 不能把缓冲设成 `max(minBuf, sampleRate*2/4)` = 12000 字节 = **250ms**，
+     * 也不能**每次触发都新建 track 再 play()** —— 新建要过一遍音频服务握手 + 填满缓冲
+     * 才真正出声，声音实际要晚两三百毫秒才出来（听感就是「跟动作对不上」）。
      *
-     * 现在：
+     * 所以：
      *   · 缓冲压到最小（minBuf），少囤积一秒的四分之一
      *   · 加 PERFORMANCE_MODE_LOW_LATENCY，让系统给低延迟通路（约 10~20ms）
      *   · track 改成**常驻复用**（见 acquireTrack），不再每条音重建
@@ -222,10 +218,13 @@ class PeripheralSound(context: Context) {
     /**
      * 立刻停掉某声道。
      *
-     * 🔴 关键：这个函数**必须在调用线程直接执行**，不能丢进 executor 队列。
-     * executor 是单线程，马达循环正占着它的时候，排队进来的 fade 永远轮不到，
-     * 循环又等着 fade 作废令牌才退出 —— 自锁，声音就停不下来。
-     * 现在先作废令牌（纯内存操作，立刻生效），再直接 pause+flush。
+     * 关键：作废令牌**必须在调用线程立刻执行**，真正停声交给 executor。
+     * executor 是单线程，马达循环正占着它的时候，排队进来的任务永远轮不到，
+     * 循环又等着令牌作废才退出 —— 自锁，声音就停不下来。
+     * 所以先作废令牌（纯内存操作，立刻生效），再 submit pause+flush；
+     * 而 pause/flush 不能直接在调用线程做 —— drive() 是模拟线程每帧调用的，
+     * 任何阻塞都会直接拖慢帧循环（马达循环会在 50ms 内因令牌失效自己退出，
+     * 这条任务随即被处理）。
      */
     private fun fade(channel: String) {
         // 作废令牌：纯内存操作，立刻让该声道的循环退出（绝不阻塞调用线程）。
@@ -312,11 +311,10 @@ class PeripheralSound(context: Context) {
             val track = acquireTrack(channel) ?: return
             val myToken = synchronized(tokens) { ++tokenSeq }
             tokens[channel] = myToken
-            // 🔴 到这一步才真正出声（track 已就绪并 play），此刻才开始计结束时刻。
-            // 之前是在 drive() 里「调用 start 的那一刻」就记 voiceEnds，
-            // 但 start 只是投递到 executor 队列 —— 排出队、拿 track、play 都是之后的事。
-            // 队列一有积压，记的 end 就比真实出声早，门闩提前放行，
-            // 新音叠在旧音上，听感就是「读盘声跟动作对不上」。
+            // 到这一步才真正出声（track 已就绪并 play），此刻才开始计结束时刻。
+            // 不能在「调用 start 的那一刻」就记 voiceEnds：start 只是投递到 executor 队列
+            // —— 排出队、拿 track、play 都是之后的事；队列一有积压，记的 end 就比真实出声早，
+            // 门闩提前放行，新音叠在旧音上（读盘声跟动作对不上）。
             if (!loop) {
                 voiceEnds[channel] = System.currentTimeMillis() + count.toLong() * 1000L / sampleRate
             }
@@ -332,10 +330,9 @@ class PeripheralSound(context: Context) {
                 return
             }
 
-            // 🔴 2026-12-19 补回：一次性音（寻道 / 写入 / 插盘 / 弹盘…）的播放体。
-            // 上一版重构 loop 分支时把这段删空了 —— loop=false 时只记了 voiceEnds
-            // 时间戳就返回，压根没往 track 写采样。结果：门闩照样挡住后续触发，
-            // 但**一个采样都没发出去**，听起来就是「只有马达声、没有磁头声」。
+            // 一次性音（寻道 / 写入 / 插盘 / 弹盘…）的播放体。
+            // loop=false 时必须真的往 track 写采样 —— 只记 voiceEnds 时间戳就返回的话，
+            // 门闩照样挡住后续触发，但**一个采样都没发出去**（只有马达声、没有磁头声）。
             runCatching {
                 var offset = startFrame
                 val end = startFrame + count
@@ -354,12 +351,11 @@ class PeripheralSound(context: Context) {
                         if (channelToken(channel) == myToken) {
                             tokens.remove(channel)
                             /* 一段音自然播完时的收尾。
-                               ⚠️ 2026-12-23 先生改口：「我希望立即停，我不知道缓冲区播完需要多久，
-                               如果超过 1 秒，给人的感觉就是打印停了声音没停」。
-                               所以**不能**靠 stop() 让缓冲自然播完（那要多久取决于缓冲积压，
-                               不可控）。这里走「先 flush 丢积压、补写 40ms 淡出、55ms 后硬停」:
+                               不能靠 stop() 让缓冲自然播完（那要多久取决于缓冲积压，
+                               不可控，超过 1 秒就感觉「停了声音没停」）。
+                               所以走「先 flush 丢积压、补写 40ms 淡出、55ms 后硬停」：
                                  1) pause()+flush() 把缓冲区里没播出去的积压清掉
-                                    （积压多少不可控，不清就是先生说的「停了还在响」）；
+                                    （积压多少不可控，不清就是「停了还在响」）；
                                  2) 写 40ms 线性淡出（对齐 Web 的 fade 40ms），听感不是硬切；
                                  3) endTimer 在 55ms 后 stopTrack() 收尾 —— 这个等待是
                                     **固定 55ms**，与缓冲积压无关，不会再出现不确定的拖尾。
@@ -410,27 +406,24 @@ class PeripheralSound(context: Context) {
 
     /** 软驱：插盘 / 弹盘 / 写入 / 马达转动。 */
     fun drive(index: Int, motor: Boolean, writes: Long) {
-        // 🔴 2026-12-19 重写（先生第三次反馈不同步，这次严格照 Web 版结构）：
-        //
+        // 严格照 Web 版结构：
         // Web 版 peripheralSound.ts 的 start() 是**同步**的 —— drive() 里的
         // 判断、fade()、voices.set()、source.start() 全在同一个调用栈里完成，
         // 所以 `voices.get('floppy').end` 记的就是真实出声时刻，门闩判断和出声
         // 之间**没有任何时间缝隙**。
         //
-        // 安卓原来是：drive() 在模拟线程判断 → start() 把任务投进单线程 executor
-        // → 真正出声要等排队。判断用的是一个时刻，出声是另一个时刻，中间排队
-        // 越久偏得越多 —— 这就是「怎么改都不同步」的总根源。
+        // 安卓若 drive() 在模拟线程判断、start() 把任务投进单线程 executor
+        // → 真正出声要等排队：判断用的是一个时刻，出声是另一个时刻，中间排队
+        // 越久偏得越多（这就是「怎么改都不同步」的总根源）。
         //
-        // 现在把**整个 drive() 的决策都搬进 executor**：马达判断、门闩判断、
+        // 所以把**整个 drive() 的决策都搬进 executor**：马达判断、门闩判断、
         // 选片段、记录结束时刻、出声，全部在同一线程串行，结构与 Web 版一致。
         // 模拟线程只负责把「这一帧读到的马达/写入状态」投递进来，不做任何决策。
-        /* 🔴 2026-12-19 性能修复（先生报「运行吃力」，要求「重复的、浪费的」都清掉）。
-         *
-         * 原来**每一帧**都无条件 executor.execute{...}：50Hz × 2 台驱动器 = 每秒 100 个
-         * 任务投进单线程 executor，每个任务都是一个新 lambda 对象，还要经历一次
-         * 线程交接。而绝大多数帧里马达状态和写入计数根本没变。
-         *
-         * 现在按两级节流：
+        /* 两级节流（避免每帧无条件 executor.execute{...}）：
+         * 每帧都投的话 50Hz × 2 台驱动器 = 每秒 100 个任务投进单线程 executor，
+         * 每个任务都是一个新 lambda 对象，还要经历一次线程交接；
+         * 而绝大多数帧里马达状态和写入计数根本没变。
+         * 节流方式：
          *   ① 状态（马达/写入计数）一变 → 立刻投递。这是必须实时响应的路径。
          *   ② 状态没变但马达在转 → 每 10 帧投一次（约 200ms）。
          *      driveInternal 里 seek 音的最小间隔本身就是 1150ms，

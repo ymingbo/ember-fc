@@ -13,6 +13,7 @@
  *   · 写保护滑块保留在槽口上方（真机磁盘壳上也有）
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { SlideSelect } from './SlideSelect';
 import type { BuiltinFloppy, FloppyDriveState } from '../types/ember';
 
 interface FloppyDriveProps {
@@ -194,21 +195,22 @@ export function FloppyDrive({
         <label htmlFor={`fd-builtin-${index}`}>内置软盘</label>
         {/* 选中值跟着盘里的实际镜像走：装好后显示镜像名字，弹出后回到提示语。
             onChange 之后不再手动复位，让浏览器自己保持选中项。 */}
-        <select id={`fd-builtin-${index}`} className="periph-select"
+        <SlideSelect
+          id={`fd-builtin-${index}`}
+          className="periph-select"
           value={builtinFile || ''}
-          aria-label={`驱动器 ${index + 1} 内置软盘`} disabled={loadingBuiltin}
-          onChange={event => void chooseBuiltin(event.target.value)}>
-          <option value="" disabled>
-            {loadingBuiltin ? '正在装盘…' : inserted ? (state?.name || '已插入其他镜像') : '选择镜像'}
-          </option>
-          {[...new Set(builtinFloppies.map(disk => disk.category))].map(category => (
-            <optgroup key={category} label={category}>
-              {builtinFloppies.filter(disk => disk.category === category).map(disk => (
-                <option key={disk.file} value={disk.file}>{disk.label}</option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+          ariaLabel={`驱动器 ${index + 1} 内置软盘`}
+          disabled={loadingBuiltin}
+          options={[
+            {
+              value: '',
+              label: loadingBuiltin ? '正在装盘…' : inserted ? (state?.name || '已插入其他镜像') : '选择镜像',
+              disabled: true,
+            },
+            ...builtinFloppies.map((disk) => ({ value: disk.file, label: disk.label, group: disk.category })),
+          ]}
+          onChange={(value) => void chooseBuiltin(value)}
+        />
         {builtinError && <div role="status">{builtinError}</div>}
       </div>
     )}

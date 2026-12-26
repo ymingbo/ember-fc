@@ -14,112 +14,7 @@
 #include <string>
 #include <vector>
 
-/* 🔴 2026-12-19 原生崩溃记录。
- *
- * 起因：先生报「步步高调用游戏软件、游戏中断开手柄会闪退」。
- * 这种闪退可能发生在 C++ 里（手柄按键 → ember_set_controller → 核心机器对象），
- * Java 层的 try/catch 和 setDefaultUncaughtExceptionHandler **完全看不到**，
- * 现场只会剩一句「应用已停止」。
- *
- * 下面装一个信号处理器，把这些致命信号写进 ember-diag.log：
- *   SIGSEGV 段错误 / SIGABRT abort / SIGBUS 对齐或总线错误 / SIGFPE 算术异常
- *
- * 约束：信号处理器里**不能**用 malloc、JNI、std::string 等非 async-signal-safe 的东西，
- * 否则崩在信号里会无限递归。所以这里只用 write() + 预格式化的字符缓冲，
- * 堆栈**不在此处取**：NDK 的 execinfo.h 不提供 backtrace（Bionic 未实现），
- * 而 libunwind 的 unw_step 并非 async-signal-safe，在信号里展开栈很容易二次崩溃。
- * 真正需要堆栈时用系统 tombstone（/data/tombstones）配合 addr2line 还原。
- * 写完把信号重新抛给默认处理器，保证系统正常回收进程（不吞掉 ANR 机制）。
- */
-
-#include <csignal>
-#include <cstdio>
-#include <unistd.h>
-#include <fcntl.h>
-
 #include "platform/web/ember_web_api.hpp"
-
-namespace {
-
-/* 日志文件路径：由 Kotlin 在 ember_native_set_crash_log() 里传进来。
-   用固定长度数组而不是 std::string —— 信号处理器里不能碰堆。 */
-char g_crashLogPath[512] = {0};
-
-/* 出问题的信号号（只记最近一次，用于崩溃后回写上下文）。 */
-volatile std::sig_atomic_t g_lastSignal = 0;
-
-/* async-signal-safe 的整数转字符串（不用 snprintf 也能写，但 snprintf 在 bionic 上是安全的；
-   这里手写一份避免任何实现差异）。 */
-void appendInt(char* buf, int* pos, int value) {
-  char tmp[16];
-  int n = 0;
-  if (value < 0) { buf[(*pos)++] = '-'; value = -value; }
-  if (value == 0) tmp[n++] = '0';
-  while (value > 0) { tmp[n++] = static_cast<char>('0' + value % 10); value /= 10; }
-  while (n > 0) buf[(*pos)++] = tmp[--n];
-}
-
-void appendStr(char* buf, int* pos, const char* s) {
-  while (*s != '\0' && *pos < 900) buf[(*pos)++] = *s++;
-}
-
-/* 收到致命信号：同步写文件 + 立即 fsync，然后把信号交还默认处理。 */
-void CrashHandler(int sig, siginfo_t* info, void* /*uc*/) {
-  g_lastSignal = sig;
-
-  if (g_crashLogPath[0] != '\0') {
-    /* O_APPEND | O_CREAT：不 malloc、不 std::string，纯系统调用。 */
-    int fd = ::open(g_crashLogPath, O_WRONLY | O_CREAT | O_APPEND, 0600);
-    if (fd >= 0) {
-      char buf[1024];
-      int p = 0;
-      appendStr(buf, &p, "\n[NATIVE-CRASH] signal=");
-      appendInt(buf, &p, sig);
-      appendStr(buf, &p, " (");
-      switch (sig) {
-        case SIGSEGV: appendStr(buf, &p, "SIGSEGV"); break;
-        case SIGABRT: appendStr(buf, &p, "SIGABRT"); break;
-        case SIGBUS:  appendStr(buf, &p, "SIGBUS"); break;
-        case SIGFPE:  appendStr(buf, &p, "SIGFPE"); break;
-        case SIGILL:  appendStr(buf, &p, "SIGILL"); break;
-        default:      appendStr(buf, &p, "SIG?"); break;
-      }
-      appendStr(buf, &p, ") addr=");
-      /* 出错地址是最关键的信息：能从它判断是空指针还是野指针。 */
-      appendInt(buf, &p, info != nullptr ? reinterpret_cast<long long>(info->si_addr) & 0xFFFFFFFF : 0);
-      appendStr(buf, &p, "\n");
-      (void)::write(fd, buf, static_cast<size_t>(p));
-
-      /* 崩溃地址已在上面写过（addr=），足以区分空指针/野指针。
-         堆栈交给系统 tombstone，不在信号里展开（见文件头注释）。 */
-      (void)::fsync(fd);   // 进程马上要死，必须立刻落盘
-      ::close(fd);
-    }
-  }
-
-  /* 交还系统默认处理器：先把信号恢复成默认，再重新 raise，
-     这样系统才能正常生成 tombstone、正常回收进程。
-     **不要**在这里调用 exit() —— 那会跳过系统的崩溃上报流程，
-     ANR/崩溃统计全乱，而且可能卡在 atexit 里再也不退。 */
-  ::signal(sig, SIG_DFL);
-  ::raise(sig);
-}
-
-/* 安装处理器。用 sigaction 而不是 signal()：要 SA_SIGINFO 才能拿到出错地址。 */
-void InstallCrashHandler() {
-  struct sigaction sa;
-  std::memset(&sa, 0, sizeof(sa));
-  sa.sa_sigaction = CrashHandler;
-  sa.sa_flags = SA_SIGINFO | SA_ONSTACK;   // ONSTACK：栈溢出时切备用栈，否则处理器自己也会崩
-  sigemptyset(&sa.sa_mask);
-  ::sigaction(SIGSEGV, &sa, nullptr);
-  ::sigaction(SIGABRT, &sa, nullptr);
-  ::sigaction(SIGBUS, &sa, nullptr);
-  ::sigaction(SIGFPE, &sa, nullptr);
-  ::sigaction(SIGILL, &sa, nullptr);
-}
-
-}  // namespace
 
 namespace {
 
@@ -129,7 +24,6 @@ inline EmberEmulator* emu(jlong handle) {
 
 /* jbyteArray -> std::vector 拷贝（镜像数据一次性传入，不需要零拷贝）。
  *
- * 🔴 2026-12-24 第三方审查 P2-6：
  *   · out->resize 可能抛 std::bad_alloc，异常穿过 JNI 边界就是 std::terminate；
  *     这个函数正好拿来处理「用户选了 1.5MB 软盘镜像」这种大输入，最可能 OOM。
  *   · GetByteArrayRegion 失败时返回值被丢弃 → out 里是零值数据，会被当有效 ROM 喂进核心。
@@ -151,12 +45,11 @@ inline bool to_vector(JNIEnv* env, jbyteArray array, std::vector<std::uint8_t>* 
   return true;
 }
 
-/* 🔴 2026-12-24 第三方审查 P1-3：JNI 字符串的 RAII 包装。
+/* JNI 字符串的 RAII 包装。
  *
- * GetStringUTFChars 在 OOM 时返回 nullptr 并挂起 pending exception。原来 9 处
- * 都没判空：null 当目录传下去（会静默退化到 /plugins）、对 null 调
- * ReleaseStringUTFChars（未定义行为）。同一个文件里 nativeSetCrashLog 是正确的，
- * 所以这只是漏了 —— 用这个包装一次补齐。 */
+ * GetStringUTFChars 在 OOM 时返回 nullptr 并挂起 pending exception。9 处调用
+ * 都必须判空：null 当目录传下去（会静默退化到 /plugins）、对 null 调
+ * ReleaseStringUTFChars（未定义行为）。用这个包装统一处理。 */
 struct JniStr {
   JNIEnv* env;
   jstring s;
@@ -172,26 +65,6 @@ struct JniStr {
 }  // namespace
 
 extern "C" {
-
-/* 库加载即装信号处理器。放这里而不是等 Kotlin 调 ——
-   崩溃可能发生在第一次调用之前，早装早有用。 */
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* /*vm*/, void* /*reserved*/) {
-  InstallCrashHandler();
-  return JNI_VERSION_1_6;
-}
-
-/* Kotlin 在 Diag.init 之后把日志文件路径告诉这里。
-   用 strncpy 填固定缓冲，避免信号处理器里访问堆。 */
-JNIEXPORT void JNICALL
-Java_com_ymingbo_ember_EmberNative_nativeSetCrashLog(JNIEnv* env, jobject, jstring path) {
-  if (path == nullptr) return;
-  const char* c = env->GetStringUTFChars(path, nullptr);
-  if (c != nullptr) {
-    std::strncpy(g_crashLogPath, c, sizeof(g_crashLogPath) - 1);
-    g_crashLogPath[sizeof(g_crashLogPath) - 1] = '\0';
-    env->ReleaseStringUTFChars(path, c);
-  }
-}
 
 JNIEXPORT jlong JNICALL
 Java_com_ymingbo_ember_EmberNative_nativeCreate(JNIEnv* env, jobject, jstring pluginDirectory) {
@@ -616,7 +489,7 @@ Java_com_ymingbo_ember_EmberNative_nativeSaveState(JNIEnv* env, jobject, jlong h
     env->SetByteArrayRegion(out, 0, static_cast<jsize>(size),
                             reinterpret_cast<const jbyte*>(data));
   }
-  ember_free(data);   // 与 ember_save_state 的 std::malloc 配对（第三方审查 P0-1）
+  ember_free(data);   // 与 ember_save_state 的 std::malloc 配对
   return out;
 }
 
@@ -695,17 +568,15 @@ Java_com_ymingbo_ember_EmberNative_nativePrinterGetPage(JNIEnv* env, jobject, jl
   const std::uint8_t* page = ember_printer_get_page(emu(handle), index, &width, &height, &size);
   if (page == nullptr || size == 0) return nullptr;
 
-  /* 🔴 2026-12-24 第三方审查 P1-4（2026-12-25 修正）：
-   * 原来跳过 SetByteArrayRegion 却照样返回 [w,h,size] —— 调用方以为 out 里已经有
-   * size 字节，实际一个字节都没写。当时改成「容量不足就返回 [0,0,0]」，
-   * 本意是对了，但把**尺寸信息**也一起丢了：Kotlin 侧 readPrinterPage 先用
-   * ByteArray(0) 探针拿尺寸（宽高 size），再按 size 分配数组取内容 ——
-   * 探针永远 fits=false → 永远拿到 [0,0,0] → return null
-   * → 打印预览页直接显示「无法读取打印页」（先生实测 v178）。
+  /* 宽高 size 是**真实元信息**，与「有没有拷进 out」无关，任何时候都如实返回；
+   * 「没拷贝」这件事由调用方按 `out.length < size` 判断（Kotlin 侧已加该判断）。
    *
-   * 正确的语义：宽高 size 是**真实元信息**，与「有没有拷进 out」无关，
-   * 任何时候都如实返回；「没拷贝」这件事由调用方按 `out.length < size`
-   * 判断（Kotlin 侧已加该判断）。 */
+   * 不能跳过 SetByteArrayRegion 却照样返回 [w,h,size]：调用方以为 out 里已经有
+   * size 字节，实际一个字节都没写。
+   * 也不能「容量不足就返回 [0,0,0]」：那会把**尺寸信息**也一起丢了 ——
+   * Kotlin 侧 readPrinterPage 先用 ByteArray(0) 探针拿尺寸，再按 size 分配数组取内容，
+   * 探针永远 fits=false → 永远拿到 [0,0,0] → return null
+   * → 打印预览页直接显示「无法读取打印页」。 */
   const bool fits = out != nullptr && env->GetArrayLength(out) >= static_cast<jsize>(size);
   if (fits) {
     env->SetByteArrayRegion(out, 0, static_cast<jsize>(size),

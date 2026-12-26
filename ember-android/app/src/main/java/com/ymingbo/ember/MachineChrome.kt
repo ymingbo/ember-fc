@@ -3,6 +3,7 @@ package com.ymingbo.ember
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -79,12 +80,8 @@ internal object MachineSkin {
 
     /* ---------------- 以下为 Web 版 app.css 设计令牌的直接对应 ----------------
      *
-     * 🔴 2026-12-19 先生要求「整个软件界面所有按钮的质感，窗口的阴影都要跟
-     * web 版一致，包括顶栏和面板标签的悬浮感」。
-     *
-     * 之前安卓的按钮只是一块纯色 + 一圈描边，面板只有一条 border，
-     * 顶栏/标签也没有投影 —— 看起来像网页 div，不像实体机箱上的零件。
-     * Web 版的三层做法是：
+     * 按钮/面板/顶栏/标签的质感必须与 Web 版一致（实体机箱上的零件，不是网页 div）。
+     * 三层做法是：
      *   ① 键帽：竖向渐变（上浅下深）+ 底边 3px 更暗的实体边 + 顶部 1px 白色内高光
      *   ② 面板/顶栏：顶部倒角高光 + 双层外投影（近处实影 + 远处虚影）
      *   ③ 按下：整体下移 1px（不改高度，避免整行跳动）
@@ -280,12 +277,11 @@ internal fun SilkscreenTitle(text: String, modifier: Modifier = Modifier) {
 /**
  * 顶栏：状态灯 + 品牌 + 机型 + 帧率 + 键盘开关，**始终一行**。
  *
- * 🔴 2026-12-18 先生要求「顶栏保持一行文字，不要换行」。
- * 所以：
- *   · 品牌名和机型名不再上下堆成两行，改成同一行左右排列（品牌大写粗体 +
- *     机型名小字次要色），整个顶栏高度恒定在约 34dp
+ * 顶栏必须保持一行文字，不换行：
+ *   · 品牌名和机型名同一行左右排列（品牌大写粗体 + 机型名小字次要色），
+ *     整个顶栏高度恒定在约 34dp
  *   · 所有 Text 都显式 maxLines = 1 + ellipsis，机型名再长也只会截断，
- *     绝不会把顶栏撑成两行（那会把画面往下推，正是之前「排版乱」的来源）
+ *     绝不会把顶栏撑成两行（那会把画面往下推）
  *   · 机型名给 weight(1f) 吃掉剩余宽度，其余元素按内容定宽，不会互相挤爆
  */
 @Composable
@@ -320,29 +316,25 @@ internal fun MachineTopBar(
     val context = androidx.compose.ui.platform.LocalContext.current
     /* 错误原文弹窗开关（点状态文字上的红字打开）。 */
     var showError by remember { mutableStateOf(false) }
-    /* 🔴 2026-12-22 先生：「在手机端，顶栏有点拥挤了，关于按钮被积压到只有一点，
-     * 看不到文字了」。
-     *
-     * 根因：顶栏 Row 里 [statusNote weight(1f)] 吃掉剩余宽度，
-     * 剩下的 logo/标题/徽标/灯珠/帧率/四个按钮只按内容定宽；宽度不够时
-     * 「关于」是纯文字钮（padding 8dp 横），最先被挤扁 —— 文字看不见。
+    /* 顶栏拥挤时「关于」被压扁、看不到文字：Row 里 [statusNote weight(1f)] 吃掉
+     * 剩余宽度，剩下的 logo/标题/徽标/灯珠/帧率/四个按钮只按内容定宽；
+     * 宽度不够时「关于」是纯文字钮（padding 8dp 横），最先被挤扁。
      *
      * 照 Web 版手机断点的省法（app.css:876 ~ 960）：
      *   · 手机上隐藏帧率读数（`.fps { display: none }`，省约 70dp）
      *   · 「关于」按钮在极小屏直接隐藏（≤350px），
-     *     这里改成「保底宽度」而不是隐藏 —— 先生要的是「能看到文字」。
+     *     这里改成「保底宽度」而不是隐藏 —— 必须能看到文字。
      *
-     * 所以用 BoxWithConstraints 拿实际宽度，宽度 < 400dp 时：
+     * 用 BoxWithConstraints 拿实际宽度，宽度 < 400dp 时：
      *   · 不渲染帧率读数（与 Web 版一致：手机端 `display:none`）
-     *   · 「关于」强制给保底宽度，不让它被压扁
-     * 这样既解决了拥挤，又保证文字可见。 */
+     *   · 「关于」强制给保底宽度，不让它被压扁。 */
     BoxWithConstraints(
         modifier = Modifier.fillMaxWidth(),
     ) {
     val compactBar = maxWidth < 400.dp
     Row(
         /* 照 Web 版 .topbar：四周留缝透出点阵背板、radius 8、双层外投影，
-           让它「浮」在机箱上而不是贴在边缘 —— 这是先生说的「顶栏的悬浮感」。
+           让它「浮」在机箱上而不是贴在边缘。
            margin 8px 8px 0 → 这里 padding(start/end 8, top 8, bottom 0)，
            下沿不留缝，紧贴下面的画面区。 */
         modifier = Modifier
@@ -381,7 +373,6 @@ internal fun MachineTopBar(
 
         /* ---- 状态指示：8px 灯珠 + 蚀刻灰文字 ----
          *
-         * 🔴 2026-12-19 先生要求「已开机已关机用颜色圆点表示，也参考 web 版」。
          * 照 Web 版 .status / .status::before 的四态映射（App.tsx:220 STATUS_TEXT）：
          *   待机 idle    → 暗底座 #2a2320，不发光      「待机」
          *   就绪 ready   → 琥珀 #ffb020 + 外发光        「就绪」
@@ -391,32 +382,21 @@ internal fun MachineTopBar(
          * 颜色只给**灯珠**、文字始终是蚀刻灰 —— 一眼看到的是「灯」，
          * 不会变成一块彩色标签。灯珠用 radial 渐变做出玻璃珠的通透感。
          */
-        /* 四态灯色，照 Web 版 .status-dot + .power-btn 的那套语义：
-             出错   → 红
-             在跑   → 亮绿 #3BF08A
-             暂停   → 暗绿 #238636（跟 .power-btn.is-paused 同色，
-                      明确是「通电着但停住了」，不是断电）
-             就绪/加载中 → 琥珀 #FFB020
-             待机   → 暗底座 #2A2320（没载入任何机器）
-           暂停必须跟「在跑」和「断电」都能分开，所以取暗绿而不是暗色 ——
-           这是灯，不是文字，只有一个颜色通道可用。 */
-        /* 六态灯色，逐条对应 Web 版 .status-* 配色：
+        /* 六态灯色，逐条对应 Web 版 .status-* 配色（灯只有一个颜色通道，
+           暂停必须与「在跑」和「断电」都分得开，所以取暗绿）：
              error   → 红   #e5484d
              paused  → 暗绿 #238636（通电着但停住了，不是断电）
              running → 亮绿 #3bf08a
              ready   → 琥珀 #ffb020（**已载入、未通电 = 关机**）
              idle    → 暗底座 #2a2320（没载入任何机器）
 
-           🔴 2026-12-19 先生反馈「关机状态下还是绿点，跟 web 版不一致」。
-           根因不在配色表，而在**送进来的 running 语义错了**：
-           控制器把「已载入」当成了「在跑」，关机后仍然传出 true，
-           这里自然一路走到亮绿分支。已改由控制器 isRunning 纳入通电判断
-           （见 EmulatorController 注释）；本组件再补一道 powered 兜底，
-           保证「未通电」永远不可能落在绿/暗绿两个分支上 —— 两处独立成立，
-           任一侧将来被改错都还有另一侧拦着。 */
+           running 的语义必须是「已通电且在跑」：控制器若把「已载入」当成「在跑」，
+           关机后仍传出 true，这里就会走到亮绿分支
+           （控制器 isRunning 已纳入通电判断，见 EmulatorController 注释）；
+           本组件再补一道 powered 兜底，保证「未通电」不可能落在绿/暗绿分支上。 */
         val dotColor = when {
             statusIsError -> Color(0xFFE5484D)
-            /* 🔴 未通电优先于一切「运行态」颜色：关机就是琥珀就绪。 */
+            /* 未通电优先于一切「运行态」颜色：关机就是琥珀就绪。 */
             !powered && hasMachine -> Color(0xFFFFB020)
             !powered -> Color(0xFF2A2320)
             paused -> Color(0xFF238636)
@@ -444,7 +424,6 @@ internal fun MachineTopBar(
         )
         /* ---- 8 位点阵霓虹标题 ---- 照 Web 版 .brand-name
          *
-         * 🔴 2026-12-19 先生指出「顶栏左上角的标题也要参考 web 版」。
          * Web 版用的是 Press Start 2P 点阵字体 + 霓虹配色：
          *   color: #00e5ff（霓虹青）
          *   text-shadow: 2px 2px 0 #ff2d95（洋红错位影） + 0 0 10px rgba(0,229,255,.5)（青色晕光）
@@ -456,11 +435,10 @@ internal fun MachineTopBar(
             text = "Ember FC",
             color = Color(0xFF00E5FF),
             fontFamily = brandFont?.let { androidx.compose.ui.text.font.FontFamily(it) },
-            /* 🔴 2026-12-19 先生指出「顶栏太挤了，标题文字太大」。
-             * Web 版 .brand-name 是 16px，但那边顶栏同时有 logo+标题+版本号+机型+帧率，
+            /* 用 11sp 而不是 Web 的 16px：那边顶栏同时有 logo+标题+版本号+机型+帧率
              * 且整条高 44px；安卓顶栏还塞了状态灯、手柄、键盘、关于等，
-             * 同样 16sp 就显得过重。降到 11sp（约 Web 的 69%），
-             * 点阵字体本身笔画粗，缩到这个尺寸仍清晰，但不再抢注意力。 */
+             * 同样 16sp 就显得过重。11sp 约 Web 的 69%，
+             * 点阵字体笔画粗，缩到这个尺寸仍清晰。 */
             fontSize = 11.sp,
             fontWeight = FontWeight.Normal,
             letterSpacing = 0.sp,
@@ -479,9 +457,7 @@ internal fun MachineTopBar(
         )
         /* ---- 学习机徽标（照 Web 版 App.tsx:887 `.tag-learn`）----
          *
-         * 🔴 2026-12-19 先生指出「Web 版识别到是学习机，标题栏就有学习机标志，
-         * 是游戏就没有，这个功能没移植过来」。
-         *
+         * 学习机机型标题栏有学习机标志，游戏机型没有。
          * Web 版结构（.brand 内部，紧跟标题）：
          *   <span class="tag-learn" title="学习机">
          *     <span class="lbl-full">学习机</span>          ← 宽屏显示
@@ -500,10 +476,8 @@ internal fun MachineTopBar(
         if (learningMachine) {
             LearningMachineTag()
         }
-        /* 🔴 2026-12-19 先生要求「绿点不应该在标题前面，应该在后面」。
-         * Web 版 .topbar-right 里状态点是**右侧区第一个**元素（App.tsx:908），
-         * 左边是 .brand（logo + 标题 + 版本号）。安卓之前把它放在最左、
-         * 连 logo 都在它后面，顺序跟 Web 版是反的。现在挪到标题后。 */
+        /* 状态点必须在标题**后面**：Web 版 .topbar-right 里状态点是**右侧区第一个**
+         * 元素（App.tsx:908），左边是 .brand（logo + 标题 + 版本号）。 */
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
@@ -534,29 +508,20 @@ internal fun MachineTopBar(
                         ),
                     ),
             )
-            /* 🔴 2026-12-19 先生要求「运行指示有绿点色点就可以了，不需要文字」——
-               顶栏太挤，把「待机/就绪/运行中」这些文字去掉，只留灯珠。
-               状态文字改到控制面板里（onStateNote）显示，那里有空间。 */
+            /* 顶栏只留灯珠、不要「待机/就绪/运行中」这些文字（顶栏太挤），
+               状态文字改到控制面板里（onStateNote）显示。 */
         }
 
-        /* 🔴 2026-12-19 先生指示：**标题栏不要显示机型名字**。
-         *
-         * 上一轮我把「标题栏上不显示机型」理解成了「机型没显示出来，请修」，
-         * 于是把机型名做成常驻 + 提示并列。理解反了 —— 先生的意思是
-         * 顶栏这个位置本来就不该出现机型名。
-         *
+        /* **标题栏不要显示机型名字**。
          * 机型信息在「机型」面板里选、在软驱面板的盘名上也能看到，
          * 顶栏只承担「品牌 + 状态 + 帧率 + 三个操作入口」，不重复表达。
-         *
          * 所以机型名整段移除，只保留状态提示（错误/就绪这类瞬时信息），
          * 且它自己撑满剩余宽度。 */
         if (statusNote.isNotEmpty()) {
-            /* 🔴 2026-12-19 先生问「为什么标题栏亮红灯，报内核错误」——
-             * 原来这行是 Ellipsis 单行截断，错误一长就只剩「内核错…」，
-             * 看不到真实原因，红灯等于只说「坏了」不说「哪儿坏」。
-             * 现在错误态可点：弹窗显示完整原文，并给出「知道了」清除按钮。
-             * 「知道了」会调 onDismissError 把 lastError 清掉 ——
-             * 此前 lastError 全项目无人清除，一次偶发错误会让红灯永久点亮。
+            /* 错误态可点：弹窗显示完整原文，并给出「知道了」清除按钮
+             * （单行 Ellipsis 截断会让长错误只剩「内核错…」，看不到真实原因）。
+             * 「知道了」调 onDismissError 把 lastError 清掉 ——
+             * lastError 无人清除的话，一次偶发错误会让红灯永久点亮。
              */
             Text(
                 text = statusNote,
@@ -606,12 +571,9 @@ internal fun MachineTopBar(
          *
          * Web 版是 <Seg value={fps.toFixed(1).padStart(4,'0')} dimLeadingZero green className="seg-sm" />
          * 加一个「帧率」文字标签 —— 补零定长（9.9→09.9、60.0→60.0），
-         * 帧率变化时读数宽度不变，顶栏里其他元素不会左右跳。
-         * 原来安卓是一行普通文字「60 FPS」，两端读数看起来不是一套东西，
-         * 先生要求改成数码管字体。
+         * 帧率变化时读数宽度不变，顶栏里其他元素不会左右跳（数码管字体）。
          */
-        /* 🔴 2026-12-22 先生：「手机端顶栏有点拥挤了，关于按钮被积压到只有一点」。
-         * 窄屏（< 400dp）不渲染帧率读数 —— 与 Web 版手机断点
+        /* 窄屏（< 400dp）不渲染帧率读数 —— 与 Web 版手机断点
          * `.fps { display: none }`（app.css:857，省 41px）同一口径。
          * 顶栏挤不下时，帧率是最该让位的：画面里已有需要时才看的读数，
          * 而「关于」按钮要保证文字可见。 */
@@ -632,14 +594,12 @@ internal fun MachineTopBar(
         }
         /* 键盘开关 —— **只在学习机机型出现**。
          *
-         * 🔴 2026-12-19 先生指出「当启动的不是学习机的时候，顶栏不应该出现键盘图标」。
-         *
-         * Web 版条件（App.tsx:983）：
+         * 非学习机机型顶栏不出现键盘图标。Web 版条件（App.tsx:983）：
          *     {state.isLearningMachine && kbCapable && (...)}
          * 两个条件取与：
          *   · isLearningMachine —— 核心 `keyboardIsMachineInput()` 为真
          *   · kbCapable         —— 设备有触控（手机/平板）
-         * 注释原文：「虚拟键盘开关：只在学习机机型出现（FC 卡带没有键盘）」。
+         * Web 版注释原文：「虚拟键盘开关：只在学习机机型出现（FC 卡带没有键盘）」。
          * 同一个条件也用在第 1420 行那个"显示虚拟键盘"的设置项上，两处口径一致。
          *
          * 安卓这边 kbCapable 恒为真 —— 它本来就是「有没有触屏」，手机必然有。
@@ -662,7 +622,7 @@ internal fun MachineTopBar(
         }
         if (learningMachine) {
             TopBarChip(
-                /* 有 icon 时 label 不再渲染（先生要求只留图标，2026-12-19）。
+                /* 有 icon 时 label 不再渲染（顶栏只留图标）。
                    仍传非空串是为将来恢复文字留口子，也方便无障碍读屏取名字。 */
                 label = if (keyboardOn) "收起键盘" else "键盘",
                 active = keyboardOn,
@@ -670,7 +630,7 @@ internal fun MachineTopBar(
                 icon = TopBarIcon.Keyboard,
             )
         }
-        // 关于：2026-12-18 先生要求「顶栏右边要显示关于」，放在最右侧固定入口。
+        // 关于：最右侧固定入口。
         /* 手柄开关放在键盘左边，与 Web 版顶栏 topbar-pad / topbar-kb 相邻的顺序一致。 */
         TopBarChip(
             label = if (padOn) "收起手柄" else "手柄",
@@ -678,7 +638,7 @@ internal fun MachineTopBar(
             onClick = onTogglePad,
             icon = TopBarIcon.Gamepad,
         )
-        /* 全屏：放在「关于」前面（先生 2026-12-21 要求补回此前回退过的全屏按钮）。 */
+        /* 全屏：放在「关于」前面。 */
         TopBarChip(
             label = if (fullscreenOn) "退出全屏" else "全屏",
             active = fullscreenOn,
@@ -762,11 +722,7 @@ internal enum class TopBarIcon { Gamepad, Keyboard, Fullscreen }
 /**
  * 顶栏右侧小按钮（手柄 / 键盘 / 关于）。
  *
- * 🔴 2026-12-19 先生要求「顶栏的键盘手柄关于三个按钮大了一点，调小点，
- * 并且要加上 web 版一样的质感」。
- *
- * 三个按钮在 Web 版里其实分属两套观感，之前我把它们做成同一种"半透明胶囊"，
- * 两边都不对：
+ * 三个按钮在 Web 版里分属两套观感（不能做成同一种"半透明胶囊"）：
  *
  *   · 手柄 (.topbar-pad) / 键盘 (.topbar-kb)
  *       是**实体键帽**：padding 3px 9px、font-size 12px、font-weight 600、
@@ -781,8 +737,7 @@ internal enum class TopBarIcon { Gamepad, Keyboard, Fullscreen }
  *       背景 transparent、1px var(--border) 边框、radius 6px。
  *       它没有键帽质感 —— 因为是次要入口，不该跟功能键抢重量。
  *
- * 尺寸同步收紧：原实现的 horizontal 8 / vertical 5 比 Web 版的大一圈，
- * 现在按 3px 9px / 3px 10px 换算成 dp。
+ * 尺寸按 Web 版的 3px 9px / 3px 10px 换算成 dp。
  *
  * @param secondary true = 「关于」这类透明描边钮（无键帽质感）
  */
@@ -861,8 +816,7 @@ internal fun TopBarChip(
                         }
                 },
             )
-            /* 🔴 2026-12-19 先生要求「顶栏键盘和手柄只需要图标，不需要文字」。
-             *
+            /* 顶栏键盘和手柄只需要图标，不需要文字。
              * 照 Web 版手机断点（app.css:876 `.topbar-pad, .topbar-kb`）：
              *   width: 32px; padding: 0; display:inline-flex; 居中
              * 也就是**固定方形、内边距清零、图标居中** —— 文字在那边由
@@ -873,17 +827,13 @@ internal fun TopBarChip(
              *     尺寸写死而不是靠 padding 撑，是因为去掉文字后没有内容宽度了，
              *     再用 padding 撑出来的方块会随图标大小浮动，两颗按钮可能不等大。
              *   · 无图标（关于）→ 保留原来的 padding，它是纯文字钮。
-             *
-             * 顺手修掉上一轮的遗留：那时纵向收到 1dp 导致按钮像薄片，
-             * 现在方形 32dp 自然解决了高度问题（比 23dp 还高，触控更准），
-             * 而且去掉了文字，横向反而更省空间。 */
+             * 方形 32dp 同时解决了高度（比 23dp 还高，触控更准），
+             * 去掉文字后横向也更省空间。 */
             .then(
                 if (icon != null) {
                     Modifier.size(32.dp)
                 } else {
-                    /* 🔴 2026-12-22 先生：「手机端顶栏拥挤，关于按钮被积压到只有一点，
-                     * 看不到文字了」。
-                     * 给「关于」一个保底宽度（40dp ≈ 两个字「关于」+ 左右各 6dp 内边距），
+                    /* 给「关于」一个保底宽度（40dp ≈ 两个字「关于」+ 左右各 6dp 内边距），
                      * 宽度再紧也不让它被压到看不见字。 */
                     Modifier
                         .widthIn(min = 40.dp)
@@ -900,8 +850,7 @@ internal fun TopBarChip(
                 icon = icon,
                 tint = if (active) MachineSkin.Accent else MachineSkin.Etch,
             )
-            /* 🔴 2026-12-19 先生要求「顶栏键盘和手柄只需要图标，不需要文字」。
-             *
+            /* 顶栏键盘和手柄只需要图标，不需要文字。
              * 这里**直接不渲染 Text**，而不是把它的 visibility/alpha 隐藏 ——
              * 隐藏仍会让它参与测量，32dp 方块里塞一个 11sp 的「收起」
              * （约 22dp 宽）会把图标挤到左侧、按钮看着是偏的。
@@ -925,9 +874,7 @@ internal fun TopBarChip(
                    压到 1.0 倍（11sp）又会让字贴着行盒上下沿、视觉上发扁。 */
                 lineHeight = 14.sp,
                 maxLines = 1,
-                /* 🔴 2026-12-22 先生：「手机端顶栏拥挤，关于按钮被积压到只有一点，
-                 * 看不到文字」。
-                 * 顶栏宽度不够时，纯文字的「关于」钮是唯一没有最小尺寸的元素，
+                /* 顶栏宽度不够时，纯文字的「关于」钮是唯一没有最小尺寸的元素，
                  * 会被 Row 压到 2 个字都放不下。给文字本身设软换行关闭 +
                  * 按钮外壳设最小宽度（见上面 Modifier.widthIn），
                  * 这样它至少能完整显示「关于」两个字。 */
@@ -947,8 +894,7 @@ internal fun TopBarChip(
  */
 @Composable
 private fun TopBarIconGlyph(icon: TopBarIcon, tint: Color) {
-    /* 🔴 2026-12-19 先生要求顶栏手柄/键盘「只要图标，不要文字」。
-     *
+    /* 顶栏手柄/键盘只要图标、不要文字。
      * 去掉文字后按钮变成 32dp 方形（Web 版手机断点 width:32px），
      * 图标就成了唯一内容 —— 11dp 放在 32dp 里四周各留 10dp，看着空旷发虚。
      * Web 版那边按钮文字隐藏、图标走 `.topbar-glyph` 的 14×14：
@@ -1157,6 +1103,84 @@ internal fun FuncKeyBar(
                 drawLine(col, p(4f, 11.2f), p(5.2f, 11.2f), dotW, StrokeCap.Round)
                 drawLine(col, p(7.4f, 11.2f), p(8.6f, 11.2f), dotW, StrokeCap.Round)
                 drawLine(col, p(10.8f, 11.2f), p(12f, 11.2f), dotW, StrokeCap.Round)
+            }
+        }
+    }
+}
+
+/**
+ * 底栏 —— 屏幕最下方一条悬浮铭牌，排操作提示文案（对应 Web 版 .bottombar）。
+ *
+ * 与 Web 版的差异：
+ *   · Web 底栏右端有「面板」收起/展开按钮；安卓的控制面板常驻在画面下方/右侧，
+ *     没有收起这回事，所以这里不放按钮，整条拿来写提示文案。
+ *   · 文案按**安卓端**的真实操作写（触屏手柄、外接键盘、鼠标），不照搬 Web 的。
+ *
+ * 竖屏与横屏都显示。横屏时面板在右、画面在左，底栏横贯整屏下方把整页收口，
+ * 与顶栏上下呼应。
+ *
+ * 提示项按当前状态动态取舍 —— 没开的输入方式不列进去：
+ *   · 开了触屏手柄 → 提示手柄已开（键位就在手柄上，不用逐键列）
+ *   · 学习机机型 → 提示键盘直通（方向键 / Z / X / Enter 同时映射手柄）
+ *   · 其余情况 → 一条常驻提示，说明手柄入口在顶栏
+ */
+@Composable
+internal fun BottomHintBar(
+    padOn: Boolean,
+    learningMachine: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val hints: List<String> = buildList {
+        if (padOn) add("触屏手柄已开")
+        if (learningMachine) add("学习机键盘直通 · 方向键 / Z / X / Enter 同时映射手柄")
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            /* 与顶栏同一套悬浮铭牌：四周留缝、圆角 8、双层外投影、顶部内高光。
+               顶栏留的是上、左、右三边；底栏留左右和底边，上沿紧贴上方内容。 */
+            .padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+            .floatingCard(radius = 8.dp)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        MachineSkin.PanelHighlightStart,
+                        MachineSkin.PanelHighlightEnd,
+                        MachineSkin.Panel,
+                    ),
+                ),
+                RoundedCornerShape(8.dp),
+            )
+            .skinBorder()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        /* 文案可能超宽（横屏窄高也少见，竖屏 360dp 时两条提示加起来会超）：
+           横向滚动兜底，不截断成省略号 —— 提示文案截一半等于没写。 */
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (hints.isEmpty()) {
+                Text(
+                    text = "触屏手柄在顶栏手柄键切换",
+                    color = MachineSkin.TextMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                )
+            } else {
+                for (i in hints.indices) {
+                    Text(
+                        text = if (i == 0) hints[i] else "· ${hints[i]}",
+                        color = MachineSkin.TextMuted,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

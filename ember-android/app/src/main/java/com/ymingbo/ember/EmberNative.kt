@@ -66,7 +66,7 @@ object EmberNative {
 
     /**
      * [kind]：0 移动 1 按下 2 抬起 3 滚轮 4 离开。
-     * [hasPointer]：本次是否带有效画面坐标（P3-11：显式传，不再由 C API 按 x/y 反推）。
+     * [hasPointer]：本次是否带有效画面坐标（显式传，不由 C API 按 x/y 反推）。
      * 未捕获时 x/y 是绝对坐标且 hasPointer=true；纯位移时 x/y 传 -1 且 hasPointer=false。
      */
     external fun nativeSendMouse(
@@ -156,15 +156,6 @@ object EmberNative {
 
     /** 读回软驱镜像到 [out]，返回拷贝字节数；0 表示没有盘片或缓冲不够。 */
     external fun nativeFloppyGetImage(handle: Long, index: Int, out: ByteArray): Int
-
-    /**
-     * 把崩溃日志文件路径交给原生层。
-     *
-     * 🔴 2026-12-19：C++ 崩溃（SIGSEGV 等）Java 层完全看不到，
-     * 原生侧会装信号处理器，但它需要知道往哪写 —— 路径从 Kotlin 传进来，
-     * 原生侧存进固定长度 char 缓冲（信号处理器里不能碰堆）。
-     */
-    external fun nativeSetCrashLog(path: String)
 
     /** 当前机型的手柄口数量：2 = 裕兴/FC/金字塔/SB-2000，1 = 步步高等单口机型。 */
     external fun nativePadPortCount(handle: Long): Int

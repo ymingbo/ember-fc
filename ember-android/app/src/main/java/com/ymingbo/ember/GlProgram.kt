@@ -45,7 +45,7 @@ class GlProgram private constructor(
         /**
          * 最近一次着色器编译/链接失败的真实日志。
          *
-         * 用途：只写 logcat 的话，先生实机测试时看不到具体是哪一行报错，
+         * 用途：只写 logcat 的话，实机测试时看不到具体是哪一行报错，
          * 只能转述"sharpen 着色器加载失败"这种笼统结论。
          * 把驱动返回的原始信息暴露到界面上，才能一次定位。
          */
@@ -56,22 +56,17 @@ class GlProgram private constructor(
          * 从 assets 加载一对顶点/片元着色器并链接。
          * 必须在 EGL 上下文已 makeCurrent 的线程上调用。
          *
-         * 🔴 文件名后缀是 `_vs.vert` / `_fs.frag`，不是单纯的 `.vert` / `.frag`。
-         *
-         * 这是 2026-12-18「sharpen: 读取着色器文件失败」的根因。
+         * 文件名后缀是 `_vs.vert` / `_fs.frag`，不是单纯的 `.vert` / `.frag`。
          *
          * 文件是从 Web 版 assets 目录整体拷过来的，那边命名是
          *   sharpen_vs.vert / sharpen_fs.frag / tv_fs.frag ...
          * （vs = vertex shader，fs = fragment shader），
-         * 而这里的调用方只传逻辑名 "sharpen"，我拼的是 "$name.vert"，
-         * 于是去找 tv/sharpen.vert —— 文件不存在，assets.open 抛异常，
-         * 被 readAsset 捕获取而返回 null，最终表现为"读取着色器文件失败"。
+         * 调用方只传逻辑名 "sharpen"，若按 "$name.vert" 拼接会去找
+         * tv/sharpen.vert —— 文件不存在，assets.open 抛异常，
+         * 被 readAsset 捕获取而返回 null，最终表现为"读取着色器文件失败"
+         * （是 IO 层问题，与 GLSL 语法无关）。
          *
-         * 更隐蔽的是：这跟 GLSL 语法一点关系都没有。前一版我一直在查
-         * precision 声明、varying 数组、uniform 索引这些编译期问题，
-         * 方向完全错了 —— 报错文字已经明说"读取文件失败"，是 IO 层的事。
-         *
-         * 现在按真实命名拼接：顶点 `_vs.vert`，片元 `_fs.frag`。
+         * 所以按真实命名拼接：顶点 `_vs.vert`，片元 `_fs.frag`。
          *
          * 注：`tv` 这个逻辑名对应 tv_vs.vert / tv_fs.frag，与其它命名规律一致，
          * 不会有歧义（面板用的 panel_fs.frag 走的是另一条加载路径，见 PanelRenderer）。
@@ -87,15 +82,11 @@ class GlProgram private constructor(
             return try {
                 assets.open("tv/$path").bufferedReader().use { it.readText() }
             } catch (e: Exception) {
-                /* 🔴 读取失败也要写进 lastError。
-                 *
-                 * 之前这里只 logcat，lastError 保持上一次的值（通常是 null），
-                 * 于是 TvRenderer 拿到 null 只能显示兜底的"读取着色器文件失败"，
+                /* 读取失败也要写进 lastError：
+                 * 只打 logcat 的话 lastError 保持上一次的值（通常是 null），
+                 * TvRenderer 拿到 null 只能显示兜底的"读取着色器文件失败"，
                  * 看不出到底是哪个文件、什么原因。
-                 *
-                 * 现在把完整路径和异常原因都带上，界面一眼可见 ——
-                 * 上次那个 `_vs/_fs` 后缀问题，若早有这条信息，
-                 * 第一次实机就能直接看到 "assets/tv/sharpen.vert 不存在"。 */
+                 * 把完整路径和异常原因都带上，界面一眼可见。 */
                 val msg = "读取 assets/tv/$path 失败: ${e.javaClass.simpleName}: ${e.message}"
                 lastError = msg
                 Log.e(TAG, msg)
@@ -167,8 +158,6 @@ class GlProgram private constructor(
         /**
          * 给片元着色器补上默认浮点精度声明。
          *
-         * 🔴 这是 2026-12-18「sharpen 着色器加载失败」的根因修复。
-         *
          * GLSL ES 1.00 规范要求：片元着色器**必须**有默认浮点精度声明
          * （`precision mediump float;` 或 highp），除非每个 float 变量都写了
          * 显式精度限定符。
@@ -201,7 +190,6 @@ class GlProgram private constructor(
                 } else break
             }
             lines.add(insertAt, "precision mediump float;")
-            Log.i(TAG, "已为片元着色器补默认精度声明（插入第 ${insertAt + 1} 行）")
             return lines.joinToString("\n")
         }
 

@@ -36,8 +36,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -46,7 +44,15 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,10 +68,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -104,10 +113,9 @@ import kotlinx.coroutines.withContext
 /*
  * 外设面板：Modem / 软驱 / 打印机 / 磁带机。
  *
- * 2026-12-20：软驱、打印机、磁带机的拟物机身按 v96 反编译（jadx 1.5.5，
- * /tmp/v96-jadx/sources/com/ymingbo/ember/PeripheralPanelsKt.java）恢复。
- * 比例都按面板可用区域 w/h 的百分比取，颜色为反编译十进制常量的精确还原。
- * FloppyPanel 的 120ms 轮询、内置软盘下拉、导入/导出 launcher 保留 v93 版本。
+ * 软驱、打印机、磁带机的拟物机身比例都按面板可用区域 w/h 的百分比取，
+ * 颜色为反编译十进制常量的精确还原。
+ * FloppyPanel 的 120ms 轮询、内置软盘下拉、导入/导出 launcher 沿用原实现。
  */
 
 private val PanelBorder = Color(0xFF3A4852)
@@ -119,6 +127,37 @@ private val LedAmber = Color(0xFFFFC857)
 private fun vg(colors: List<Color>): Brush = Brush.verticalGradient(colors)
 @JvmName("vgStops")
 private fun vg(stops: List<Pair<Float, Color>>): Brush = Brush.verticalGradient(*stops.toTypedArray())
+
+/**
+ * 凹槽内阴影（等价 CSS `inset 0 1px 2px`）。Compose 无原生 inset shadow，
+ * 在底色之上、内容之下叠一条「顶边深→渐隐」的带子，clip 到形状里避免直角盖掉圆角。
+ * 须写在 `.background(...)` 之后（更靠近内容），且用 drawBehind 才不会盖住子内容。
+ */
+private fun Modifier.insetShadowTop(
+    alpha: Float = 1f,
+    height: Dp,
+    shape: Shape,
+    color: Color = Color.Black,
+): Modifier = this
+    .clip(shape)
+    .drawBehind {
+        if (alpha <= 0f) return@drawBehind
+        val h = height.toPx()
+        /* 8 层递减带近似高斯模糊：高度线性递减、alpha 抛物线衰减，叠加后近边缘最深处≈alpha。 */
+        val a = alpha.coerceIn(0f, 1f)
+        val layers = 8
+        for (i in 0 until layers) {
+            val t = (i + 1f) / layers
+            val layerH = h * (1f - t * 0.85f)
+            val layerA = a * (1f - t) * (1f - t)
+            if (layerA <= 0f) continue
+            drawRect(
+                color = color.copy(alpha = layerA),
+                topLeft = Offset(0f, 0f),
+                size = Size(size.width, layerH),
+            )
+        }
+    }
 
 /** 外设机身下方的说明。 */
 @Composable
@@ -154,12 +193,11 @@ fun ModemPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                /* 🔴 2026-12-19 先生要求「打印机、modem、磁带机全部对照 web 版一比一复刻」。
-                   .modem-case 原文箱影：
+                /* .modem-case 原文箱影：
                      box-shadow: inset 0 1px #f3e7c5, 0 3px 5px #0009;
                      background 是 3 段渐变（dbd0b2 → b1a78e 70% → 8f856e），
-                     原来安卓把 70% 那个色标丢了，末端提前压深，整体偏灰。
-                   补齐：外投影 + 上沿米白受光。 */
+                     70% 那个色标不能丢，否则末端提前压深、整体偏灰。
+                   外投影 + 上沿米白受光。 */
                 .shadow(5.dp, caseShape)
                 .clip(caseShape)
                 .background(
@@ -187,7 +225,7 @@ fun ModemPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     /* .modem-brand: box-shadow: inset 0 1px #d6ccb4 —— 品牌条上沿一道浅高光，
-                       原来只有纯色 + 描边，看着是块贴纸。 */
+                       否则只有纯色 + 描边，看着是块贴纸。 */
                     .background(Color(0xFFBDB39A), RoundedCornerShape(2.dp))
                     .drawBehind {
                         drawLine(
@@ -299,7 +337,13 @@ fun ModemPanel(
     }
 }
 
-/** 调制解调器指示灯：11x6 圆角灯珠，亮时带发光（对应 .modem-lamps i）。 */
+/** 调制解调器指示灯：11x6 圆角灯珠，亮时带发光（对应 .modem-lamps i）。
+ *
+ * 立体细节照 Web 版 NetworkModem.css:38~44（尺寸/位置不动）：
+ *   灭：background #41483b + inset 0 1px 2px #121410 + 0 1px #505346（底部外高光）
+ *   亮：background #a7eb7e / #ffb85a + 0 0 6px <色>8c（外发光）
+ * 外发光用 Modifier.shadow（Compose 的 ambient/spot 双色），
+ * 灭态的「0 1px #505346」用 drawBehind 在底边画 1px 亮线。 */
 @Composable
 private fun ModemLamp(label: String, on: Boolean, green: Boolean) {
     val lit = if (green) Color(0xFFA7EB7E) else Color(0xFFFFB85A)
@@ -307,10 +351,41 @@ private fun ModemLamp(label: String, on: Boolean, green: Boolean) {
         Box(
             modifier = Modifier
                 .size(11.dp, 6.dp)
+                .then(
+                    if (on) {
+                        Modifier.shadow(
+                            elevation = 1.5.dp,
+                            shape = RoundedCornerShape(2.dp),
+                            clip = false,
+                            ambientColor = lit.copy(alpha = 0.55f),
+                            spotColor = lit.copy(alpha = 0.55f),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 .background(if (on) lit else Color(0xFF41483B), RoundedCornerShape(2.dp))
                 .then(
-                    if (on) Modifier.border(1.dp, lit.copy(alpha = 0.5f), RoundedCornerShape(2.dp))
-                    else Modifier,
+                    if (on) {
+                        Modifier
+                    } else {
+                        /* 灭态：inset 0 1px 2px #121410（顶部内影）
+                           + 0 1px #505346（底边外高光 1px 亮线）。 */
+                        Modifier
+                            .insetShadowTop(
+                                alpha = 1f,
+                                height = 2.dp,
+                                shape = RoundedCornerShape(2.dp),
+                                color = Color(0xFF121410),
+                            )
+                            .drawBehind {
+                                drawRect(
+                                    color = Color(0xFF505346),
+                                    topLeft = Offset(0f, size.height - 1f),
+                                    size = Size(size.width, 1f),
+                                )
+                            }
+                    },
                 ),
         )
         Text(label, color = Color(0xFFE5DFCD), fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp))
@@ -366,7 +441,7 @@ data class BuiltinFloppy(
 /** 内置软盘条目，按当前机型过滤。 */
 
 /* ===================================================================
- * 外设拟物面板 —— 2026-12-20 按 Web 版一比一移植
+ * 外设拟物面板 —— 按 Web 版一比一移植
  *
  * 参考源（Web 版）：
  *   · FloppyDrive.tsx + app.css 的 .fd* 规则
@@ -426,6 +501,80 @@ private fun Modifier.insetShadow(
             topLeft = Offset(size.width - right, 0f),
             size = Size(right, size.height),
         )
+    }
+}
+
+/**
+ * 按 CSS `box-shadow` 语义绘制（`ox oy blur spread color`，可 inset）。
+ * 参数单位是 dp（= CSS px），内部转 px。
+ * 不用 Compose `Modifier.shadow()`：它只有 elevation、参数对不上 CSS，且会被父级 clip 裁掉。
+ *
+ * blur 的近似：n 层递减带叠加，每层 alpha = color.alpha / n、扩张量 0→blur 递增
+ * → 中心（边缘最深处）累加后 ≈ color.alpha，向外渐隐。
+ */
+private fun DrawScope.cssShadow(
+    radius: Float,
+    ox: Float = 0f,
+    oy: Float = 0f,
+    blur: Double = 0.0,         // dp
+    spread: Float = 0f,
+    color: Color = Color.Black,
+    inset: Boolean = false,
+) {
+    val blurPx = blur.dp.toPx()
+    val n = 10
+    val aPer = color.alpha / n
+    /* 层的外扩量取 [-blur/2, +blur/2]（CSS 高斯模糊在矩形边界处 alpha≈50%，
+     * 边界外 blur 距离降到 0、边界内 blur 距离升到 100%）。
+     * 若从 0 取到 +blur，边界处就已是 100% → 实心区大一圈，整体偏黑。 */
+    val half = blurPx / 2f
+    if (inset) {
+        for (i in 1..n) {
+            val grow = -half + blurPx * (i / n.toFloat())
+            val topH = (grow + oy).coerceAtLeast(0f)
+            if (topH > 0f) {
+                drawRect(
+                    color = color.copy(alpha = aPer),
+                    topLeft = Offset(radius, 0f),
+                    size = Size(size.width - radius * 2, topH),
+                )
+            }
+            val botH = (grow - oy).coerceAtLeast(0f)
+            if (botH > 0f) {
+                drawRect(
+                    color = color.copy(alpha = aPer),
+                    topLeft = Offset(radius, size.height - botH),
+                    size = Size(size.width - radius * 2, botH),
+                )
+            }
+            val leftW = (grow + ox).coerceAtLeast(0f)
+            if (leftW > 0f) {
+                drawRect(
+                    color = color.copy(alpha = aPer),
+                    topLeft = Offset(0f, radius),
+                    size = Size(leftW, size.height - radius * 2),
+                )
+            }
+            val rightW = (grow - ox).coerceAtLeast(0f)
+            if (rightW > 0f) {
+                drawRect(
+                    color = color.copy(alpha = aPer),
+                    topLeft = Offset(size.width - rightW, radius),
+                    size = Size(rightW, size.height - radius * 2),
+                )
+            }
+        }
+    } else {
+        for (i in 1..n) {
+            val grow = spread - half + blurPx * (i / n.toFloat())
+            if (size.width + grow * 2 <= 0f || size.height + grow * 2 <= 0f) continue
+            drawRoundRect(
+                color = color.copy(alpha = aPer),
+                topLeft = Offset(ox - grow, oy - grow),
+                size = Size(size.width + grow * 2, size.height + grow * 2),
+                cornerRadius = CornerRadius(radius + grow),
+            )
+        }
     }
 }
 
@@ -509,7 +658,7 @@ fun HardwareKey(
                 indication = LocalIndication.current,
                 enabled = enabled,
                 onClick = {
-                    /* 2026-12-22 按钮音效：硬件键按下响 key()。 */
+                    /* 按钮音效：硬件键按下响 key()。 */
                     UiSfx.click(context)
                     onClick()
                 },
@@ -547,7 +696,7 @@ fun HardwareKey(
  * 软驱拟物面板（Web: FloppyDrive.tsx + app.css .fd*）
  * =================================================================== */
 
-/** 内置软盘下拉（复用 v93 DropdownMenuExpander，观感对齐 .periph-select）。 */
+/** 内置软盘下拉（DropdownMenuExpander，观感对齐 .periph-select）。 */
 @Composable
 private fun DropdownMenuExpander(
     items: List<BuiltinFloppy>,
@@ -568,11 +717,21 @@ private fun DropdownMenuExpander(
         },
     )
 
+    var anchorLeftPx by remember { mutableIntStateOf(0) }
+    var anchorTopPx by remember { mutableIntStateOf(0) }
+    var anchorBottomPx by remember { mutableIntStateOf(0) }
+
     Box {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
+                .onGloballyPositioned { coords ->
+                    val position = coords.positionInWindow()
+                    anchorLeftPx = position.x.toInt().coerceAtLeast(0)
+                    anchorTopPx = position.y.toInt()
+                    anchorBottomPx = anchorTopPx + coords.size.height
+                }
                 .background(
                     vg(listOf(Color(0xFF39424B), Color(0xFF2A323A))),
                     RoundedCornerShape(3.dp),
@@ -593,32 +752,35 @@ private fun DropdownMenuExpander(
             )
             Text("▾", color = Color(0xFFA9B3BC), fontSize = 10.sp)
         }
-        DropdownMenu(
+        SlideMenuPopup(
             expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier
-                .background(Color(0xFF232A32))
-                .widthIn(min = 220.dp, max = 320.dp),
+            onDismiss = { expanded = false },
+            anchorLeftPx = anchorLeftPx,
+            anchorTopPx = anchorTopPx,
+            anchorBottomPx = anchorBottomPx,
+            menuWidthDp = 300.dp,
+            maxMenuHeightDp = 320.dp,
         ) {
             for (category in categories) {
-                DropdownMenuItem(
-                    text = { Text(category, color = LedAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
-                    onClick = {},
-                    enabled = false,
+                Text(
+                    category,
+                    color = LedAmber,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
                 for (item in items.filter { it.category == category }) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                item.label,
-                                color = if (item.file == selectedFile) LedAmber else Color(0xFFECF1F6),
-                                fontSize = 12.sp,
-                            )
-                        },
-                        onClick = {
-                            expanded = false
-                            onPick(item)
-                        },
+                    Text(
+                        item.label,
+                        color = if (item.file == selectedFile) LedAmber else Color(0xFFECF1F6),
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                expanded = false
+                                onPick(item)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
             }
@@ -833,22 +995,57 @@ private fun FloppyDriveFace(
                             1.00f to Color(0xFF17191C),
                         ),
                     )
-                    .insetShadow(top = 3f, topColor = Color.Black.copy(alpha = 0.95f))
+                    /* Web .fd-slot 的 box-shadow：
+                     *   inset 0 2px 5px rgba(0,0,0,.95) / inset 0 -1px 0 W.06 / 0 1px 0 W.18（外，槽口下方 1px）。 */
                     .drawBehind {
+                        drawRect(
+                            color = Color.White.copy(alpha = 0.18f),
+                            topLeft = Offset(0f, size.height),
+                            size = Size(size.width, 1.dp.toPx()),
+                        )
+                    }
+                    .drawBehind {
+                        cssShadow(0f, 0f, 2.dp.toPx(), 5.0, 0f, Color.Black.copy(alpha = 0.95f), inset = true)
                         drawLine(
                             Color.White.copy(alpha = 0.06f),
                             Offset(0f, size.height - 0.5f),
                             Offset(size.width, size.height - 0.5f),
-                            strokeWidth = 1f,
-                        )
-                        drawLine(
-                            Color.White.copy(alpha = 0.18f),
-                            Offset(0f, size.height),
-                            Offset(size.width, size.height),
-                            strokeWidth = 1f,
+                            strokeWidth = 1.dp.toPx(),
                         )
                     },
             ) {
+                /* 防尘滑门（Web .fd-shutter）：未插盘时可见，插盘后收起。
+                 * left 3% width 94% top 30% height 58%，圆角 0.5px。 */
+                if (!inserted) {
+                    Box(
+                        modifier = Modifier
+                            .offset(x = (slotW * 0.03f).dp, y = (slotH * 0.30f).dp)
+                            .size((slotW * 0.94f).dp, (slotH * 0.58f).dp)
+                            .drawBehind {
+                                /* 0 -1px 2px rgba(0,0,0,.9) + 0 1px 2px rgba(0,0,0,.7) */
+                                cssShadow(0.5.dp.toPx(), 0f, -1.dp.toPx(), 2.0, 0f, Color.Black.copy(alpha = 0.9f), inset = false)
+                                cssShadow(0.5.dp.toPx(), 0f, 1.dp.toPx(), 2.0, 0f, Color.Black.copy(alpha = 0.7f), inset = false)
+                            }
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to Color(0xFFE2E6EA),
+                                    0.22f to Color(0xFFB6BCC1),
+                                    0.62f to Color(0xFF8D9297),
+                                    1.00f to Color(0xFF5F6468),
+                                ),
+                                RoundedCornerShape(0.5.dp),
+                            )
+                            .drawBehind {
+                                /* inset 0 1px 0 rgba(255,255,255,.85) */
+                                drawLine(
+                                    Color.White.copy(alpha = 0.85f),
+                                    Offset(0f, 0.5f), Offset(size.width, 0.5f),
+                                    strokeWidth = 1.dp.toPx(),
+                                )
+                            },
+                    )
+                }
+
                 /* 盘腔（槽口内深色凹槽）。 */
                 Box(
                     modifier = Modifier
@@ -859,7 +1056,11 @@ private fun FloppyDriveFace(
                             top = (slotH * 0.08f).dp,
                             bottom = (slotH * 0.12f).dp,
                         )
-                        .background(Color(0xFF040405)),
+                        .background(Color(0xFF040405))
+                        /* Web .fd-cavity: inset 0 1px 2px rgba(0,0,0,.9)。 */
+                        .drawBehind {
+                            cssShadow(0f, 0f, 1.dp.toPx(), 2.0, 0f, Color.Black.copy(alpha = 0.9f), inset = true)
+                        },
                 )
             }
 
@@ -868,36 +1069,65 @@ private fun FloppyDriveFace(
                 val discBg = when (slot.source) {
                     "builtin" -> listOf(0.00f to Color(0xFF9FC8EC), 0.18f to Color(0xFF699ACB), 0.53f to Color(0xFF436B9B), 1.00f to Color(0xFF25466B))
                     "file" -> listOf(0.00f to Color(0xFFECCA8C), 0.18f to Color(0xFFD5A458), 0.53f to Color(0xFFA87535), 1.00f to Color(0xFF69451F))
-                    else -> listOf(0.00f to Color(0xFFC3C9CE), 0.18f to Color(0xFFA8AEB4), 0.50f to Color(0xFF878D93), 1.00f to Color(0xFF585E63))
+                    else -> listOf(
+                        0.00f to Color(0xFFC3C9CE), 0.06f to Color(0xFFB8BEC3),
+                        0.18f to Color(0xFFA8AEB4), 0.34f to Color(0xFF969CA2),
+                        0.50f to Color(0xFF878D93), 0.66f to Color(0xFF787E84),
+                        0.82f to Color(0xFF686E73), 1.00f to Color(0xFF585E63),
+                    )
                 }
+                /* 盘壳（Web .fd-disc）：6 条 box-shadow 照 CSS 写
+                 *   inset 0 1px 0 W.38 / inset 0 2px 3px W.12 / inset 0 -2px 4px K.55
+                 *   inset 2px 0 3px K.25 / inset -2px 0 3px K.25 / 0 2px 5px K.75（外投影）
+                 * 外加 ::before 左端 2px 截面渐变、::after 底部 38% 暗带。 */
                 Box(
                     modifier = Modifier
                         .zIndex(4f)
                         .offset(x = (0.077f * w).dp, y = (0.233f * h).dp)
                         .size((0.859f * w).dp, (0.170f * h).dp)
-                        .background(Brush.verticalGradient(*discBg.toTypedArray()))
                         .drawBehind {
-                            /* 顶部受光脊 + 底缘暗压 + 左右 2dp 暗线。 */
-                            drawLine(Color.White.copy(alpha = 0.38f), Offset(0f, 0.5f), Offset(size.width, 0.5f), strokeWidth = 1f)
-                            drawLine(Color.White.copy(alpha = 0.12f), Offset(0f, 2.dp.toPx()), Offset(size.width, 2.dp.toPx()), strokeWidth = 3.75f)
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    listOf(Color.Black.copy(alpha = 0f), Color.Black.copy(alpha = 0.28f)),
-                                    startY = size.height * 0.62f,
-                                    endY = size.height,
-                                ),
-                                topLeft = Offset(0f, size.height * 0.62f),
-                                size = Size(size.width, size.height * 0.38f),
+                            val rr = 0.5.dp.toPx()
+                            /* ① 外投影（画在盘壳矩形之外） */
+                            cssShadow(
+                                radius = rr,
+                                ox = 0f, oy = 2.dp.toPx(),
+                                blur = 5.0, spread = 0f,
+                                color = Color.Black.copy(alpha = 0.75f),
+                                inset = false,
                             )
+                        }
+                        .background(Brush.verticalGradient(*discBg.toTypedArray()), RoundedCornerShape(0.5.dp))
+                        .drawBehind {
+                            val rr = 0.5.dp.toPx()
+                            /* ② 内阴影 5 条 */
+                            cssShadow(rr, 0f, 2.dp.toPx(), 3.0, 0f, Color.White.copy(alpha = 0.38f), inset = true)
+                            cssShadow(rr, 0f, 2.dp.toPx(), 3.0, 0f, Color.White.copy(alpha = 0.12f), inset = true)
+                            cssShadow(rr, 0f, -2.dp.toPx(), 4.0, 0f, Color.Black.copy(alpha = 0.55f), inset = true)
+                            cssShadow(rr, 2.dp.toPx(), 0f, 3.0, 0f, Color.Black.copy(alpha = 0.25f), inset = true)
+                            cssShadow(rr, -2.dp.toPx(), 0f, 3.0, 0f, Color.Black.copy(alpha = 0.25f), inset = true)
+                            /* inset 0 1px 0 W.38 顶部 1px 实白线 */
+                            drawLine(
+                                Color.White.copy(alpha = 0.38f),
+                                Offset(0f, 0.5f), Offset(size.width, 0.5f),
+                                strokeWidth = 1.dp.toPx(),
+                            )
+                            /* ::before 左端 2px 截面渐变 */
                             drawRect(
                                 brush = Brush.horizontalGradient(
                                     listOf(Color.White.copy(alpha = 0.35f), Color.Black.copy(alpha = 0.30f)),
                                 ),
                                 size = Size(2.dp.toPx(), size.height),
                             )
-                            drawLine(Color.Black.copy(alpha = 0.55f), Offset(0f, size.height - 2.dp.toPx()), Offset(size.width, size.height - 2.dp.toPx()), strokeWidth = 5f)
-                            drawLine(Color.Black.copy(alpha = 0.25f), Offset(2.dp.toPx(), 0f), Offset(2.dp.toPx(), size.height), strokeWidth = 3.75f)
-                            drawLine(Color.Black.copy(alpha = 0.25f), Offset(size.width - 2.dp.toPx(), 0f), Offset(size.width - 2.dp.toPx(), size.height), strokeWidth = 3.75f)
+                            /* ::after 底部 38% 暗带 */
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f)),
+                                    startY = size.height * 0.62f,
+                                    endY = size.height,
+                                ),
+                                topLeft = Offset(0f, size.height * 0.62f),
+                                size = Size(size.width, size.height * 0.38f),
+                            )
                         },
                 )
             }
@@ -972,18 +1202,30 @@ private fun FloppyDriveFace(
                 )
             }
 
-            /* 写保护滑块（.fd-wp）：left 5% top 63% width 10% height 19%。 */
+            /* 写保护滑块（Web .fd-wp）：left 5% top 63% width 10% height 19%。
+             * 轨道 inset 0 1px 2px K.7；滑块外投影 0 1px 2px K.55 + 顶部内高光 inset 0 1px 0 W.45。 */
             Box(
                 modifier = Modifier
                     .zIndex(5f)
                     .offset(x = (0.05f * w).dp, y = (0.63f * h).dp)
                     .size((0.10f * w).dp, (0.19f * h).dp)
                     .alpha(if (inserted) 1f else 0.4f)
+                    /* ① 轨道内影 inset 0 1px 2px K.7 */
                     .background(
                         if (slot.writeProtected) Color(0xFF3A2E22) else Color(0xFF2C2F33),
                         RoundedCornerShape(3.dp),
                     )
-                    .border(1.dp, Color(0xFF141A17), RoundedCornerShape(3.dp))
+                    .insetShadowTop(
+                        alpha = 0.7f,
+                        height = 2.dp,
+                        shape = RoundedCornerShape(3.dp),
+                    )
+                    /* 边框：写保护 #1a1510 / 未保护 #141a17 */
+                    .border(
+                        1.dp,
+                        if (slot.writeProtected) Color(0xFF1A1510) else Color(0xFF141A17),
+                        RoundedCornerShape(3.dp),
+                    )
                     .clickable(enabled = inserted) { UiSfx.get(context).toggle(!slot.writeProtected); onWriteProtect(!slot.writeProtected) },
             ) {
                 /* 滑块本体：46% 宽、84% 高，写保护时靠右并变琥珀色。 */
@@ -997,6 +1239,13 @@ private fun FloppyDriveFace(
                         modifier = Modifier
                             .fillMaxWidth(0.46f)
                             .fillMaxHeight(0.84f)
+                            .shadow(
+                                elevation = 1.5.dp,
+                                shape = RoundedCornerShape(2.dp),
+                                clip = false,
+                                ambientColor = Color(0x8C000000),
+                                spotColor = Color(0x8C000000),
+                            )
                             .background(
                                 vg(
                                     if (slot.writeProtected)
@@ -1005,31 +1254,66 @@ private fun FloppyDriveFace(
                                         listOf(Color(0xFF9AA3AC), Color(0xFF69727B))
                                 ),
                                 RoundedCornerShape(2.dp),
-                            ),
+                            )
+                            /* inset 0 1px 0 W.45 顶部亮线。线宽用 1.dp.toPx()（1f 只是 1 个物理像素，太小）。 */
+                            .drawBehind {
+                                val lw = 1.dp.toPx()
+                                drawLine(
+                                    Color.White.copy(alpha = 0.45f),
+                                    Offset(lw, lw * 0.5f),
+                                    Offset(size.width - lw, lw * 0.5f),
+                                    strokeWidth = lw,
+                                )
+                            },
                     )
                 }
             }
 
-            /* LED 活动灯（.fd-led）：读盘（motor）时亮绿。 */
+            /* LED 活动灯（Web .fd-led）：读盘（motor）时亮绿。
+             * 灭：圆角 .5 边 #4c5443 底 #41483b→#333a2e，inset 0 1px 2px #121410 + 外 0 1px #e8dfc4；
+             * 亮：底 #4dff8a，inset 0 1px 1px W.6 + 外光晕 0 0 4px/.9、0 0 8px/.5 + 外 0 1px 0 W.5。 */
+            val ledShape = RoundedCornerShape(0.5.dp)
+            val ledGlow = Color(0xFF4DFF8A)
             Box(
                 modifier = Modifier
                     .zIndex(5f)
                     .offset(x = (0.236f * w).dp, y = (0.756f * h).dp)
                     .size((0.045f * w).dp, (0.074f * h).dp)
-                    /* Web .fd-led：活动时 0 0 9px rgba(59,240,138,.7)，
-                       熄灭时仍留极弱的内嵌高光。 */
-                    .shadow(
-                        elevation = if (slot.motor) 5.dp else 1.dp,
-                        shape = RoundedCornerShape(1.dp),
-                        clip = false,
-                        ambientColor = if (slot.motor) Color(0xB33BF08A) else Color(0x33238636),
-                        spotColor = if (slot.motor) Color(0xB33BF08A) else Color(0x33238636),
-                    )
+                    .drawBehind {
+                        /* ① 外投影/光晕（画在盒子外） */
+                        if (slot.motor) {
+                            cssShadow(0.5.dp.toPx(), 0f, 0f, 4.0, 0f, ledGlow.copy(alpha = 0.9f), inset = false)
+                            cssShadow(0.5.dp.toPx(), 0f, 0f, 8.0, 0f, ledGlow.copy(alpha = 0.5f), inset = false)
+                            /* 0 1px 0 W.5 */
+                            drawRect(
+                                color = Color.White.copy(alpha = 0.5f),
+                                topLeft = Offset(0f, size.height + 0f),
+                                size = Size(size.width, 1.dp.toPx()),
+                            )
+                        } else {
+                            /* 0 1px #e8dfc4 —— 框外下方 1px 亮线 */
+                            drawRect(
+                                color = Color(0xFFE8DFC4),
+                                topLeft = Offset(0f, size.height),
+                                size = Size(size.width, 1.dp.toPx()),
+                            )
+                        }
+                    }
                     .background(
-                        if (slot.motor) Color(0xFF4DFF8A) else Color(0xFF41483B),
-                        RoundedCornerShape(1.dp),
+                        /* 灭 #41483b→#333a2e，亮 #4dff8a */
+                        if (slot.motor) Brush.verticalGradient(listOf(ledGlow, ledGlow))
+                        else Brush.verticalGradient(listOf(Color(0xFF41483B), Color(0xFF333A2E))),
+                        ledShape,
                     )
-                    .border(1.dp, Color(0xFF4C5443), RoundedCornerShape(1.dp)),
+                    .drawBehind {
+                        /* ② 内阴影：灭 inset 0 1px 2px #121410 / 亮 inset 0 1px 1px W.6 */
+                        if (slot.motor) {
+                            cssShadow(0.5.dp.toPx(), 0f, 1.dp.toPx(), 1.0, 0f, Color.White.copy(alpha = 0.6f), inset = true)
+                        } else {
+                            cssShadow(0.5.dp.toPx(), 0f, 1.dp.toPx(), 2.0, 0f, Color(0xFF121410), inset = true)
+                        }
+                    }
+                    .border(1.dp, Color(0xFF4C5443), ledShape),
             )
 
             /* 三颗米色键：插入/弹出、新盘、存。
@@ -1040,36 +1324,72 @@ private fun FloppyDriveFace(
             val keyShape = RoundedCornerShape(1.dp)
             val keyFont = 9.sp
 
-            fun keyModifier(rightPct: Float, pressed: Boolean, clickable: Boolean, onClick: () -> Unit): Modifier =
-                Modifier
+            /* 按下态用 InteractionSource 实时取（手动置真置假在同一帧里 UI 看不到按下态）：
+             * 按下 → 下移 0.5dp + inset 0 1px 2px K.3 内凹。 */
+            @Composable
+            fun keyModifier(
+                rightPct: Float,
+                interaction: MutableInteractionSource,
+                clickable: Boolean,
+                colors: List<Color>,
+                onClick: () -> Unit,
+            ): Modifier {
+                val pressed by interaction.collectIsPressedAsState()
+                return Modifier
                     .zIndex(5f)
                     .offset(x = (w - w * rightPct - keyW).dp, y = (keyTop + if (pressed) 0.5f else 0f).dp)
                     .size(keyW.dp, keyH.dp)
                     .shadow(1.dp, keyShape)
-                    .background(
-                        Brush.verticalGradient(
-                            0.00f to Color(0xFFD3C8AA),
-                            0.52f to Color(0xFFC2B79A),
-                            1.00f to Color(0xFFB3A98E),
-                        ),
-                        keyShape,
-                    )
+                    .background(Brush.verticalGradient(colors), keyShape)
                     .drawBehind {
-                        drawLine(Color(0xFFF3E7C5), Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1f)
+                        /* inset 0 1px #f3e7c5：键帽顶面受光亮线（线宽 1dp，见写保护滑块注释）。 */
+                        val lw = 1.dp.toPx()
+                        drawLine(
+                            Color(0xFFF3E7C5),
+                            Offset(0f, lw * 0.5f),
+                            Offset(size.width, lw * 0.5f),
+                            strokeWidth = lw,
+                        )
                     }
+                    /* Web: border: 1px solid #6f6754; border-bottom-color: #5c5545 ——
+                       下边框更深一档。在底边压 1px #5c5545。 */
+                    .drawBehind {
+                        val lw = 1.dp.toPx()
+                        drawLine(
+                            Color(0xFF5C5545),
+                            Offset(0f, size.height - lw * 0.5f),
+                            Offset(size.width, size.height - lw * 0.5f),
+                            strokeWidth = lw,
+                        )
+                    }
+                    /* :active → inset 0 1px 2px rgba(0,0,0,.3)（按下时键帽凹进去）。 */
+                    .insetShadowTop(
+                        alpha = if (pressed) 1f else 0f,
+                        height = 2.dp,
+                        shape = keyShape,
+                        color = Color.Black.copy(alpha = 0.3f),
+                    )
                     .border(1.dp, Color(0xFF6F6754), keyShape)
-                    .clickable(enabled = clickable) {
-                        /* 2026-12-22 按钮音效。 */
-                        UiSfx.click(context)
-                        onClick()
-                    }
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = LocalIndication.current,
+                        enabled = clickable,
+                        onClick = {
+                            /* 按钮音效。 */
+                            UiSfx.click(context)
+                            onClick()
+                        },
+                    )
+            }
 
-            var insertPressed by remember { mutableStateOf(false) }
+            val insertInteraction = remember { MutableInteractionSource() }
             Box(
-                modifier = keyModifier(0.125f, insertPressed, true) {
-                    insertPressed = true
+                modifier = keyModifier(
+                    0.125f, insertInteraction, true,
+                    /* .fd-insert：linear-gradient(180deg,#d3c8aa 0%,#c2b79a 52%,#b3a98e 100%) */
+                    listOf(Color(0xFFD3C8AA), Color(0xFFC2B79A), Color(0xFFB3A98E)),
+                ) {
                     if (inserted) onEject() else onInsertClick()
-                    insertPressed = false
                 },
                 contentAlignment = Alignment.Center,
             ) {
@@ -1084,18 +1404,21 @@ private fun FloppyDriveFace(
                 )
             }
 
-            var blankPressed by remember { mutableStateOf(false) }
+            val blankInteraction = remember { MutableInteractionSource() }
             Box(
-                modifier = keyModifier(0.015f, blankPressed, !inserted) {
-                    blankPressed = true
+                modifier = keyModifier(
+                    0.015f, blankInteraction, !inserted,
+                    /* .fd-blank：linear-gradient(180deg,#cbc0a2 0%,#bcb195 100%)（两段，比 insert 浅一档） */
+                    listOf(Color(0xFFCBC0A2), Color(0xFFBCB195)),
+                ) {
                     onBlank()
-                    blankPressed = false
                 }.alpha(if (!inserted) 1f else 0.45f),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "新盘",
-                    color = Color(0xFF4A4030),
+                    /* .fd-blank: color #5b5142 */
+                    color = Color(0xFF5B5142),
                     fontSize = keyFont,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
@@ -1105,18 +1428,21 @@ private fun FloppyDriveFace(
             }
 
             if (inserted && slot.modified) {
-                var savePressed by remember { mutableStateOf(false) }
+                val saveInteraction = remember { MutableInteractionSource() }
                 Box(
-                    modifier = keyModifier(0.24f, savePressed, true) {
-                        savePressed = true
+                    modifier = keyModifier(
+                        0.24f, saveInteraction, true,
+                        /* .fd-save：linear-gradient(180deg,#cfc4a6 0%,#b3a98e 100%) */
+                        listOf(Color(0xFFCFC4A6), Color(0xFFB3A98E)),
+                    ) {
                         onExport()
-                        savePressed = false
                     },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "存",
-                        color = Color(0xFF4A4030),
+                        /* .fd-save: color #5c4a2a */
+                        color = Color(0xFF5C4A2A),
                         fontSize = keyFont,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
@@ -1144,10 +1470,9 @@ fun PrinterPanel(controller: EmulatorController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    /* 🔴 2026-12-24 二手审查 P3-6：
+    /* 有页面输出时 200ms（要跟打印进度），没有输出时放宽到 1 秒：
      * printerState() 要投递到模拟线程并阻塞等待返回（post/call 模式），
-     * 面板可见期间每秒 5 次跨线程往返 —— 打印机根本没输出时也在跑。
-     * 改成：有页面输出时保持 200ms（要跟打印进度），没有输出时放宽到 1 秒。
+     * 面板可见期间固定 200ms 等于每秒 5 次跨线程往返 —— 打印机根本没输出时也在跑。
      * 与 Web 的轮询频率不冲突（Web 走自己的定时器），这里只是减少无谓唤醒。 */
     LaunchedEffect(controller) {
         while (true) {
@@ -1163,9 +1488,9 @@ fun PrinterPanel(controller: EmulatorController) {
         if (!showPrintView || state == null || state.pagesOutput <= 0) return@LaunchedEffect
         val index = selectedPage.coerceIn(0, (state.pagesOutput - 1).toInt())
         val page = controller.printerPage(index)
-        /* 🔴 2026-12-24 二手审查 P3-5：翻页时旧位图直接被新值覆盖，从没 recycle()。
-         * Android 8 之前位图像素计入 Java 堆，反复翻页容易 GC 抖动。
-         * 这里在每次替换前先回收旧的（先拷贝出引用、置空、再回收，避免同对象被二次回收）。 */
+        /* 每次替换前先回收旧的位图（先拷贝出引用、置空、再回收，避免同对象被二次回收）：
+         * 翻页时旧位图若直接被新值覆盖、从不 recycle()，
+         * Android 8 之前位图像素计入 Java 堆，反复翻页容易 GC 抖动。 */
         val old = pageBitmap
         pageBitmap = null
         if (page == null) {
@@ -1231,7 +1556,7 @@ fun PrinterPanel(controller: EmulatorController) {
                         }
                         pageError = ""
                     } finally {
-                        /* P3-5：保存用的临时位图用完就回收（预览用的是另一份）。 */
+                        /* 保存用的临时位图用完就回收（预览用的是另一份）。 */
                         if (!bitmap.isRecycled) bitmap.recycle()
                     }
                 }
@@ -1255,22 +1580,22 @@ fun PrinterPanel(controller: EmulatorController) {
 
     /* 进纸行进距离。
      *
-     * 原来直接用 state.headOffset，但核心的 ember_printer_head_offset 已经是
+     * 不能直接用 state.headOffset：核心的 ember_printer_head_offset 已经是
      * 「恒返回 0」的兼容桩（见 ember_web_api.cpp），所以 headTravel 永远为 0，
-     * 孔带/虚线/墨迹完全不动 —— 先生反馈「打印机进纸器不动」就是这个。
+     * 孔带/虚线/墨迹完全不动（打印机进纸器不动）。
      *
-     * Web 版同样拿不到真值（paperHeadOffset 恒 0），所以两端表现一致地静止；
-     * 但安卓这边按先生要求要有走纸观感：页面有内容时用时间推进，
+     * Web 版同样拿不到真值（paperHeadOffset 恒 0）；安卓这边要有走纸观感：
+     * 页面有内容时用时间推进，
      * 保持 Web 的比例（0.07 屏幕像素/核心像素）与回绕周期（35*2 = 70px）。
      * 没有内容时保持 0，静止不动。
      *
-     * 🔴 2026-12-25 走纸判据 = 有墨 && 还没停在撕纸位（hasContent && !saved）。
+     * 走纸判据 = 有墨 && 还没停在撕纸位（hasContent && !saved）。
      * 只用 hasContent 不够：核心 pageHasContent() = pageOpen_ && hasInk_，
      * 打印结束「空闲超时」走的 showAtTearOff() 只设 previewed_=true、dirty_=false，
      * 不清 hasInk_ 也不关页 → hasContent 一直 true → 走纸停不下来。
      * 发 FF（0x0C）换页的 ROM（裕兴 WPS97II、步步高 WPS）会 closePage 把 hasInk_ 清掉，
      * 所以那些能正常启停；不发 FF 的（裕兴老版 WPS、小霸王 WPS）只靠超时停在撕纸位，
-     * hasContent 恒 true → 走纸一直转（先生实测的差异）。
+     * hasContent 恒 true → 走纸一直转（实测的差异）。
      * pageSaved() = hasContent && previewed_ && !dirty_ 就是「已停在撕纸位、其后没有新内容」：
      * 超时一停 saved=true → 停；再收到数据打点 dot() 把 dirty_ 置回 true → saved 回落 → 恢复。
      * 与 Web 端 useEmulator.ts 的判据一致。 */
@@ -1302,16 +1627,29 @@ fun PrinterPanel(controller: EmulatorController) {
             )
         }
 
-        /* .printer-machine：米色机身。 */
+        /* .printer-machine：米色机身。
+         * Web box-shadow: inset 0 1px #f1e6ce, 0 2px 4px #0008 ——
+         *   ① 顶部内高光 #f1e6ce（drawBehind 画 1px 亮线）
+         *   ② 外投影用 Modifier.shadow(2.dp)（对齐 Web 立体感） */
+        val machineShape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+                .shadow(2.dp, machineShape)
+                .clip(machineShape)
                 .background(
                     vg(listOf(Color(0xFFD7CDB6), Color(0xFFB4A98F))),
-                    RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 4.dp, bottomEnd = 4.dp),
+                    machineShape,
                 )
-                .border(1.dp, Color(0xFF817864), RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+                .drawBehind {
+                    drawLine(
+                        Color(0xFFF1E6CE),
+                        Offset(1.dp.toPx(), 0.5f),
+                        Offset(size.width - 1.dp.toPx(), 0.5f),
+                        strokeWidth = 1f,
+                    )
+                }
+                .border(1.dp, Color(0xFF817864), machineShape)
                 .padding(6.dp),
         ) {
             /* .printer-feed：送纸口（42px 高，底部 3px 内边距）。 */
@@ -1337,9 +1675,9 @@ fun PrinterPanel(controller: EmulatorController) {
                     /* .printer-sheet：纸面（35px 高；CSS box 的 width/height 是内容盒，
                        border 会再撑大 2px，所以这里按 35 + 2 = 37dp 并自己画 1px 边，
                        画出来的纸面高度才和 Web 一致）。
-                       ⚠️ 2026-12-23：先生说的「输出纸张改跟进纸器一样宽」指的是
+                       ⚠️ 「输出纸张改跟进纸器一样宽」指的是
                        **打印页预览**（下面那个 A4 Box），不是这张进纸器打孔纸 ——
-                       上一次我把这里从 0.70f 改成 1f 是改错了，已恢复 0.70f。 */
+                       这里必须保持 0.70f（改成 1f 是错的）。 */
                     androidx.compose.foundation.Canvas(
                         modifier = Modifier
                             .fillMaxWidth(0.70f)
@@ -1347,10 +1685,9 @@ fun PrinterPanel(controller: EmulatorController) {
                     ) {
                         val w = size.width
                         val h = size.height
-                        /* 🔴 2026-12-23 先生：「进纸器的打孔纸两边的孔太小了，参照 web 版改」。
-                           Canvas 坐标是**物理 px**，而这块 Canvas 里的数值全是从 Web 的
-                           CSS px 直接抄来的裸数字 —— 没做 dp→px 换算，于是 2x/3x 屏上
-                           整张孔带被缩小了 density 倍（6px 的 tile、1.6px 的孔画出来
+                        /* Canvas 坐标是**物理 px**，而这块 Canvas 里的数值全是从 Web 的
+                           CSS px 直接抄来的裸数字 —— 不做 dp→px 换算的话，2x/3x 屏上
+                           整张孔带会被缩小 density 倍（6px 的 tile、1.6px 的孔画出来
                            只有一半不到），看着就是「孔太小」。
                            下面统一用 p = 1 CSS px 对应的物理像素数来换算。 */
                         val p = 1.dp.toPx()
@@ -1389,18 +1726,13 @@ fun PrinterPanel(controller: EmulatorController) {
                         val stepY = 6f * p
                         val travel = headTravel * p
                         val holeColor = Color(0xFFA19881)
-                        /* 🔴 2026-12-23 先生三次确认方向：「进纸器两边的孔移动方向反了，
-                           应该跟横线条一致」→「web版也反了，两边一起修」→
-                           「就是孔带和墨迹都往下走，这么难理解吗？」
-                           所以**孔带和墨迹都往下走**（y 递增方向）。
-                           写法：起点 y = travel - stepY，孔位 y 随 travel 增大而整体下移。
-                           （Web 同步改成 background-position-y: +travel，两边一致。） */
-                        /* 🔴 2026-12-23 先生：「孔带要连续不断，不应该让打孔全部往下移动后
-                           上面就没有孔了」。
-                           原来是 `var y = travel - stepY` —— travel 一路增大，起点跟着
-                           往下走，孔带整体下移之后**纸面顶部就空出来没孔了**。
-                           改成对 travel 取模（travel % stepY），起点始终落在
-                           [-stepY, 0) 这一格内，于是整张纸从上到下始终有孔、且无缝滚动。 */
+                        /* **孔带和墨迹都往下走**（y 递增方向），
+                           与 Web 的 background-position-y: +travel 一致。
+                           起点 y 必须对 travel 取模（travel % stepY），
+                           始终落在 [-stepY, 0) 这一格内：
+                           若写成 `var y = travel - stepY`，travel 一路增大、起点跟着往下走，
+                           孔带整体下移之后**纸面顶部就空出来没孔了**。
+                           取模后整张纸从上到下始终有孔、且无缝滚动。 */
                         var y = (travel % stepY) - stepY
                         while (y < h + stepY) {
                             val cy = y + stepY / 2f
@@ -1454,12 +1786,29 @@ fun PrinterPanel(controller: EmulatorController) {
                         }
                     }
                 }
-                /* .printer-slot：底部黑缝。 */
+                /* .printer-slot：底部黑缝。
+                 * Web: box-shadow: 0 1px #d6c9ad, inset 0 1px 2px #000 ——
+                 *   ① 缝下沿 1px 米白高光 #d6c9ad（画在黑缝下方，用 drawBehind 偏移 1px）
+                 *   ② 缝上沿内阴影 inset 0 1px 2px #000（凹槽感） */
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(0.92f)
                         .height(5.dp)
-                        .background(Color(0xFF252520), RoundedCornerShape(3.dp)),
+                        .drawBehind {
+                            drawRoundRect(
+                                color = Color(0xFFD6C9AD),
+                                topLeft = Offset(0f, 1.dp.toPx()),
+                                size = size,
+                                cornerRadius = CornerRadius(3.dp.toPx()),
+                            )
+                        }
+                        .background(Color(0xFF252520), RoundedCornerShape(3.dp))
+                        .insetShadowTop(
+                            alpha = 1f,
+                            height = 2.dp,
+                            shape = RoundedCornerShape(3.dp),
+                            color = Color.Black,
+                        ),
                 )
             }
 
@@ -1551,8 +1900,7 @@ fun PrinterPanel(controller: EmulatorController) {
                 /* 打印页预览按 A4 竖版纸张显示。A4 的物理比例是 210:297，
                    不能用打印点阵位图的宽高比，也不能 fillMaxWidth 后再压扁。
                    这里给白纸一个固定 A4 比例，限制最大宽度，位图只在纸内 Fit。 */
-                /* 🔴 2026-12-23 先生：「输出的打印纸应该跟进纸器的宽度一致」+ 更正：
-                   「我的意思是让打印预览宽度跟打孔纸宽度一致，你不要又理解偏了哦」。
+                /* 打印预览的宽度必须与打孔纸一致：
                    打孔纸 Canvas 的写法是 .fillMaxWidth(0.70f)，它的父容器是 .printer-feed，
                    而 .printer-feed 在 .printer-machine 里（左右各 6dp padding）。
                    => 打孔纸宽度 = (本 Column 宽度 − 12dp) × 0.70。
@@ -1579,8 +1927,8 @@ fun PrinterPanel(controller: EmulatorController) {
                 }
             }
             /* Web .printer-save-actions：flex + justify-content:center + gap 6px。
-               安卓原来没写 horizontalArrangement，两个键贴在左边 —— 先生反馈
-               「两个按钮不居中」。这里补居中与 6dp 间距。 */
+               不写 horizontalArrangement 的话两个键会贴在左边，
+               这里补居中与 6dp 间距。 */
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1614,12 +1962,21 @@ private fun PrinterSelect(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var expanded by remember { mutableStateOf(false) }
+    var anchorLeftPx by remember { mutableIntStateOf(0) }
+    var anchorTopPx by remember { mutableIntStateOf(0) }
+    var anchorBottomPx by remember { mutableIntStateOf(0) }
     Box {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(28.dp)
                 .alpha(if (enabled) 1f else 0.55f)
+                .onGloballyPositioned { coords ->
+                    val position = coords.positionInWindow()
+                    anchorLeftPx = position.x.toInt().coerceAtLeast(0)
+                    anchorTopPx = position.y.toInt()
+                    anchorBottomPx = anchorTopPx + coords.size.height
+                }
                 .background(Color(0xFF302F28), RoundedCornerShape(3.dp))
                 .border(1.dp, Color(0xFF504638), RoundedCornerShape(3.dp))
                 .clickable(enabled = enabled) { UiSfx.get(context).pick(); expanded = true }
@@ -1636,24 +1993,27 @@ private fun PrinterSelect(
             )
             Text("▾", color = Color(0xFFA9B3BC), fontSize = 9.sp)
         }
-        DropdownMenu(
+        SlideMenuPopup(
             expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.background(Color(0xFF232A32)),
+            onDismiss = { expanded = false },
+            anchorLeftPx = anchorLeftPx,
+            anchorTopPx = anchorTopPx,
+            anchorBottomPx = anchorBottomPx,
+            menuWidthDp = 200.dp,
+            maxMenuHeightDp = 300.dp,
         ) {
             options.forEachIndexed { index, label ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            label,
-                            color = if (index == selected) LedAmber else Color(0xFFECF1F6),
-                            fontSize = 12.sp,
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(index)
-                    },
+                Text(
+                    label,
+                    color = if (index == selected) LedAmber else Color(0xFFECF1F6),
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            expanded = false
+                            onSelect(index)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
         }
@@ -1664,8 +2024,7 @@ private fun PrinterSelect(
  * 磁带机拟物面板（Web: .tape-machine / .tape-door / .tape-reel /
  * .tape-window / .tape-ribbon / .tape-controls / .tape-export）
  *
- * 2026-12-21 先生要求「从头开始从 Web 版重新移植磁带机，一比一复刻
- * 面板和功能」。这里逐条对照 Web：
+ * 磁带机面板一比一复刻 Web 面板和功能，逐条对照 Web：
  *   - TSX: src/components/PeripheralPanel.tsx 的 tape 段（reelSizes、
  *     tapeMachineRef 转角 rAF、tape.input accept、四键/停止并导出、
  *     提示行与重新导出按钮）
@@ -1715,8 +2074,8 @@ private fun tapeReelSizes(position: Int, duration: Int): Pair<Float, Float> {
  *     .tape-reel flex 0 0 min(22px, 24%)（按包含块宽度百分比）aspect 1
  *     .tape-window flex 0 0 min(36px, 36%)，高 11px
  *
- * 首帧闪退疑点（历史）：v104 用嵌套 Box.align 的 Row + Canvas 组合；
- * 这里恢复绝对定位 + 单个 Canvas 绘制，避免嵌套作用域。
+ * 用绝对定位 + 单个 Canvas 绘制，避免嵌套 Box.align 的 Row + Canvas 组合
+ * （嵌套作用域的写法会出首帧闪退）。
  */
 @Composable
 private fun TapeDoor(
@@ -1784,9 +2143,9 @@ private fun TapeDoor(
                 size = Size(w, 5.dp.toPx()),
             )
             /* ::before 内衬 inset 10% 6% 18%（上下按宽度算）。
-               2026-12-21 先生要求：方框再往下延展一些，包住两个卷轴。
-               原 31% 时内衬底边在卷盘上方 10.4dp（doorW=122），卷盘下半截露在框外；
-               改 18% 后内衬底 = 卷盘底 + 5.46dp，且与磁头舱梯形顶仍留 4.91dp。 */
+               内衬必须往下延展以包住两个卷轴：
+               取 31% 时内衬底边在卷盘上方 10.4dp（doorW=122），卷盘下半截露在框外；
+               18% 时内衬底 = 卷盘底 + 5.46dp，且与磁头舱梯形顶仍留 4.91dp。 */
             val inLeft = w * 0.06f
             val inRight = w * 0.06f
             val inTop = w * 0.10f
@@ -1848,6 +2207,13 @@ private fun TapeDoor(
            Web: justify-content:center + gap 5%w，三个子项（卷盘/窗/卷盘）整体居中。 */
         val padBottom = doorW * 0.08f
         val contentTop = (boxH - padBottom - 11f) / 2f
+        /* 卷盘与走带窗要垂直居中对齐：
+         * Web 版 .tape-door 是 display:flex + align-items:center —— 卷盘(高 reelSize)
+         * 和走带窗(高 11px) 都以门内中线为准垂直居中。
+         * 三者若都把 contentTop 当顶部 → 11px 的窗口中线比卷盘中线高
+         * (reelSize - 11)/2，看起来偏上。所以把窗口下移半个差值，与卷盘中心对齐
+         * （卷盘位置不动）。 */
+        val windowTop = contentTop + ((reelSize - 11f) / 2f).coerceAtLeast(0f)
         val contentLeft = doorW * 0.05f
         val contentW = doorW * 0.90f
         val rowW = reelSize * 2f + windowW + gap * 2f
@@ -1861,7 +2227,7 @@ private fun TapeDoor(
         )
         Box(
             modifier = Modifier
-                .offset(x = (rowStart + reelSize + gap).dp, y = contentTop.dp)
+                .offset(x = (rowStart + reelSize + gap).dp, y = windowTop.dp)
                 .width(windowW.dp)
                 .height(11.dp)
                 .clip(RoundedCornerShape(2.dp))
@@ -1869,7 +2235,15 @@ private fun TapeDoor(
                     if (loaded) Brush.verticalGradient(listOf(Color(0xFF6E542E), Color(0xFF44361E)))
                     else Brush.verticalGradient(listOf(Color(0xFF23261F), Color(0xFF23261F))),
                 )
-                .border(1.dp, Color(0xFF727668), RoundedCornerShape(2.dp)),
+                .border(1.dp, Color(0xFF727668), RoundedCornerShape(2.dp))
+                /* Web .tape-window: box-shadow: inset 0 1px 3px #111 ——
+                   走带窗是「凹进去」的玻璃窗，上沿必须有内阴影，否则跟门板齐平。 */
+                .insetShadowTop(
+                    alpha = 1f,
+                    height = 3.dp,
+                    shape = RoundedCornerShape(2.dp),
+                    color = Color(0xFF111111),
+                ),
         ) {
             if (loaded) {
                 /* Web: .tape-ribbon 2px 横向三段渐变（#6e542e → #a8834a → #6e542e），
@@ -2142,12 +2516,11 @@ fun TapePanel(controller: EmulatorController) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
         val state = tape
         if (state == null) {
-            /* 2026-12-21 闪退根因：这里原来是 `return@Column`。
+            /* 必须写成 if/else，不能用 `return@Column` 提前返回：
                Column 的 content lambda 是 @Composable 类型的函数，在它里面用标签
                提前 return 会跳过编译器生成的 endRestartGroup 收尾，导致 Composer
-               的 group 栈失衡 → ComposerImpl.end(2499) → exitGroup → 空栈 pop
-               抛 NoSuchElementException（即日志里的堆栈）。而且 tape 初始就是 null，
-               首帧必走这条分支 → 点磁带必闪退。v101 原本用的是 if/else，照 v101 改回。 */
+               的 group 栈失衡 → ComposerImpl.end → exitGroup → 空栈 pop
+               抛 NoSuchElementException。而且 tape 初始就是 null，首帧必走这条分支。 */
             PeripheralNote("当前机型没有磁带机")
         } else {
         val tapeBusy = tapeLoading || state.recording || tapeExporting
@@ -2178,15 +2551,27 @@ fun TapePanel(controller: EmulatorController) {
         /* .tape-machine：CSS grid 两列（minmax(0,122px) + minmax(0,1fr)），gap 8px，
            最少 94px 高，背景 linear-gradient(#c8c0ad,#a89d85)，边 #817864，圆角 6/4，
            padding 6px，box-shadow inset 0 1px #f1e6ce, 0 2px 4px #0008。 */
+        val tapeShape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+                /* 对齐 Web 立体感：
+                   inset 0 1px #f1e6ce（顶部内高光） + 0 2px 4px #0008（外投影）。 */
+                .shadow(2.dp, tapeShape)
+                .clip(tapeShape)
                 .background(
                     vg(listOf(Color(0xFFC8C0AD), Color(0xFFA89D85))),
-                    RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 4.dp, bottomEnd = 4.dp),
+                    tapeShape,
                 )
-                .border(1.dp, Color(0xFF817864), RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+                .drawBehind {
+                    drawLine(
+                        Color(0xFFF1E6CE),
+                        Offset(1.dp.toPx(), 0.5f),
+                        Offset(size.width - 1.dp.toPx(), 0.5f),
+                        strokeWidth = 1f,
+                    )
+                }
+                .border(1.dp, Color(0xFF817864), tapeShape)
                 .padding(6.dp),
         ) {
             /* 两列：Web grid `minmax(0,122px) minmax(0,1fr)` gap 8px ——
@@ -2337,6 +2722,120 @@ fun TapePanel(controller: EmulatorController) {
     }
 }
 
+/* ------------------------------------------------------------------ 滑动展开的下拉菜单 */
+
+/** 下拉菜单展开动效：从锚点那一侧滑出 + 淡入（向下弹从上沿滑下，向上弹从下沿滑上）。
+ *
+ *  Material3 的 DropdownMenu 自带的是缩放淡入，这里统一换成「滑动展开」——
+ *  所有下拉菜单（软盘、打印机、扩展槽、机型）用同一套观感。
+ *
+ *  定位用调用方传入的 anchor 窗口坐标（anchorLeft/anchorTop/anchorBottom 像素），
+ *  与机型选择器一致：左边缘贴住触发框，横屏不越界；下方放不下才向上弹。
+ *
+ *  @param expanded   用户意图（true=展开）
+ *  @param onDismiss  点外部/返回键要收起（只负责把 expanded 置 false）
+ *  @param anchorLeftPx / anchorTopPx / anchorBottomPx  触发框在窗口中的像素坐标
+ *  @param menuWidthDp  菜单宽度（dp）；高度由内容决定，滑入位移按实际高度算
+ *  @param content     菜单内容（面板本身）
+ */
+@Composable
+internal fun SlideMenuPopup(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    anchorLeftPx: Int,
+    anchorTopPx: Int,
+    anchorBottomPx: Int,
+    menuWidthDp: Dp,
+    maxMenuHeightDp: Dp = 420.dp,
+    minMenuHeightDp: Dp = 120.dp,
+    content: @Composable () -> Unit,
+) {
+    /* shown 与 expanded 分开：关闭时不能立刻卸载 Popup，否则退场动画播不到。
+       等动画 idle 且 currentState=false 再卸载。 */
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(expanded) { if (expanded) shown = true }
+    if (!shown) return
+
+    val density = LocalDensity.current
+    val metrics = LocalContext.current.resources.displayMetrics
+    val screenHeightPx = metrics.heightPixels
+    val gapPx = with(density) { 6.dp.roundToPx() }
+    val maxMenuHeightPx = with(density) { maxMenuHeightDp.roundToPx() }
+    val minMenuHeightPx = with(density) { minMenuHeightDp.roundToPx() }
+    val spaceAbove = anchorTopPx
+    val spaceBelow = screenHeightPx - anchorBottomPx
+    val openUp = spaceBelow < minMenuHeightPx && spaceAbove > spaceBelow
+    val availableHeightPx = if (openUp) {
+        (spaceAbove - gapPx).coerceAtLeast(minMenuHeightPx)
+    } else {
+        (spaceBelow - gapPx).coerceAtLeast(minMenuHeightPx)
+    }
+    val menuHeightPx = minOf(maxMenuHeightPx, availableHeightPx)
+    val menuHeightDp = with(density) { menuHeightPx.toDp() }
+    val menuWidthPx = with(density) { menuWidthDp.roundToPx() }
+
+    val positionProvider = remember(
+        anchorLeftPx, anchorTopPx, anchorBottomPx, gapPx, openUp, menuWidthPx,
+    ) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+                val x = anchorLeftPx.coerceIn(0, maxX)
+                val yRaw = if (openUp) {
+                    anchorTopPx - popupContentSize.height - gapPx
+                } else {
+                    anchorBottomPx + gapPx
+                }
+                val maxY = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
+                return IntOffset(x, yRaw.coerceIn(0, maxY))
+            }
+        }
+    }
+
+    val visibleState = remember { MutableTransitionState(false) }
+    visibleState.targetState = expanded
+    LaunchedEffect(visibleState.isIdle, visibleState.currentState) {
+        if (visibleState.isIdle && !visibleState.currentState) shown = false
+    }
+
+    Popup(
+        popupPositionProvider = positionProvider,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        AnimatedVisibility(
+            visibleState = visibleState,
+            enter = fadeIn(animationSpec = tween(durationMillis = 120)) +
+                slideInVertically(
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    initialOffsetY = { fullHeight -> if (openUp) fullHeight else -fullHeight },
+                ),
+            exit = fadeOut(animationSpec = tween(durationMillis = 110)) +
+                slideOutVertically(
+                    animationSpec = tween(durationMillis = 140),
+                    targetOffsetY = { fullHeight -> if (openUp) fullHeight else -fullHeight },
+                ),
+        ) {
+            /* 用 Column 承载内容：调用方直接列多个选项，Box 会把它们叠在同一位置。 */
+            Column(
+                Modifier
+                    .width(menuWidthDp)
+                    .heightIn(max = menuHeightDp)
+                    .background(Color(0xFF232A32), RoundedCornerShape(4.dp))
+                    .border(1.dp, PanelBorder, RoundedCornerShape(4.dp))
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                content()
+            }
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ 机型选择器 */
 
 /** 机型选择器（恢复实现）：点击选择框在**上方**弹出可滚动清单。 */
@@ -2353,7 +2852,6 @@ fun MachinePicker(
     val label = if (currentFromLocal && !currentRomName.isNullOrEmpty()) currentRomName
     else entries.firstOrNull { it.file == controller.currentRomFile }?.label ?: "请选择机型或卡带"
     val groups = remember(entries) { MachineEntry.grouped(entries) }
-    var anchorHeightPx by remember { mutableIntStateOf(0) }
     var anchorTopPx by remember { mutableIntStateOf(0) }
     var anchorBottomPx by remember { mutableIntStateOf(0) }
     var anchorLeftPx by remember { mutableIntStateOf(0) }
@@ -2363,7 +2861,6 @@ fun MachinePicker(
             Box(
                 Modifier.weight(1f).height(36.dp)
                     .onGloballyPositioned { coords ->
-                        anchorHeightPx = coords.size.height
                         val position = coords.positionInWindow()
                         val top = position.y.toInt()
                         anchorLeftPx = position.x.toInt().coerceAtLeast(0)
@@ -2387,98 +2884,47 @@ fun MachinePicker(
             HardwareKey("浏览", onBrowseLocal)
         }
 
-        /* 机型清单优先向下。下方空间先尽量给菜单，超过 420dp 后内部滚动。
-           只有下方连最小可用高度都放不下时才向上延伸。 */
-        if (expanded) {
-            val maxMenuHeightDp = 420
-            val minMenuHeightDp = 160
-            val density = LocalDensity.current
-            val metrics = LocalContext.current.resources.displayMetrics
-            val screenHeightPx = metrics.heightPixels
-            val screenWidthPx = metrics.widthPixels
-            val maxMenuHeightPx = with(density) { maxMenuHeightDp.dp.roundToPx() }
-            val minMenuHeightPx = with(density) { minMenuHeightDp.dp.roundToPx() }
-            val gapPx = with(density) { 6.dp.roundToPx() }
-            val spaceAbove = anchorTopPx
-            val spaceBelow = screenHeightPx - anchorBottomPx
-            val openUp = spaceBelow < minMenuHeightPx && spaceAbove > spaceBelow
-            val availableHeightPx = if (openUp) {
-                (spaceAbove - gapPx).coerceAtLeast(minMenuHeightPx)
-            } else {
-                (spaceBelow - gapPx).coerceAtLeast(minMenuHeightPx)
-            }
-            val menuHeightPx = minOf(maxMenuHeightPx, availableHeightPx)
-            val menuHeightDp = with(density) { menuHeightPx.toDp() }
-            val screenWidthDp = with(density) {
-                ((screenWidthPx - anchorLeftPx).coerceAtLeast(1) / density.density).dp
-            }
-            /* Popup 的 offset 是相对锚点父布局左上角，直接用屏幕坐标 anchorLeftPx
-               会被叠加第二次。改用自定义 PopupPositionProvider，按窗口坐标
-               (anchorLeftPx, 上/下对齐位置) 精确放置：左边缘贴住下拉框，横屏不越界。 */
-            val positionProvider = remember(
-                anchorLeftPx, anchorTopPx, anchorBottomPx,
-                gapPx, openUp,
-            ) {
-                object : PopupPositionProvider {
-                    override fun calculatePosition(
-                        anchorBounds: IntRect,
-                        windowSize: IntSize,
-                        layoutDirection: LayoutDirection,
-                        popupContentSize: IntSize,
-                    ): IntOffset {
-                        val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
-                        val x = anchorLeftPx.coerceIn(0, maxX)
-                        val yRaw = if (openUp) {
-                            anchorTopPx - popupContentSize.height - gapPx
-                        } else {
-                            anchorBottomPx + gapPx
-                        }
-                        val maxY = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
-                        return IntOffset(x, yRaw.coerceIn(0, maxY))
-                    }
-                }
-            }
-            Popup(
-                popupPositionProvider = positionProvider,
-                onDismissRequest = { expanded = false },
-                properties = PopupProperties(focusable = true),
-            ) {
-                Column(
-                    Modifier
-                        .width(screenWidthDp)
-                        .heightIn(min = minMenuHeightDp.dp, max = menuHeightDp)
-                        .verticalScroll(rememberScrollState())
-                        .background(Color(0xFF232A32), RoundedCornerShape(4.dp))
-                        .border(1.dp, PanelBorder, RoundedCornerShape(4.dp))
-                        .padding(vertical = 4.dp),
-                ) {
-                    for ((group, groupEntries) in groups) {
-                        Text(
-                            "内置 · $group",
-                            color = LedAmber,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                        for (entry in groupEntries) {
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clickable {
-                                        expanded = false
-                                        onPicked(entry)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    entry.label,
-                                    color = Color(0xFFECF1F6),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f),
-                                )
+        /* 机型清单优先向下，下方空间不足才向上弹（SlideMenuPopup 内部按锚点算）。 */
+        val density = LocalDensity.current
+        val screenWidthPx = LocalContext.current.resources.displayMetrics.widthPixels
+        val menuWidthDp = with(density) {
+            ((screenWidthPx - anchorLeftPx).coerceAtLeast(1) / density.density).dp
+        }
+        SlideMenuPopup(
+            expanded = expanded,
+            onDismiss = { expanded = false },
+            anchorLeftPx = anchorLeftPx,
+            anchorTopPx = anchorTopPx,
+            anchorBottomPx = anchorBottomPx,
+            menuWidthDp = menuWidthDp,
+            maxMenuHeightDp = 420.dp,
+            minMenuHeightDp = 160.dp,
+        ) {
+            for ((group, groupEntries) in groups) {
+                Text(
+                    "内置 · $group",
+                    color = LedAmber,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                for (entry in groupEntries) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable {
+                                expanded = false
+                                onPicked(entry)
                             }
-                        }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            entry.label,
+                            color = Color(0xFFECF1F6),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -2524,7 +2970,7 @@ internal fun writePrintPdf(pages: List<Triple<Int, Int, ByteArray>>, output: Out
                 page.canvas.drawBitmap(bitmap, null, bounds, Paint())
                 document.finishPage(page)
             } catch (t: Throwable) {
-                /* 🔴 2026-12-24 第三方审查 P3-7：drawBitmap 抛异常后该 page 状态不确定，
+                /* drawBitmap 抛异常后该 page 状态不确定，
                  * 再调 finishPage 本身也可能抛，从而**掩盖原始异常**
                  * （用户看到的是 PdfDocument 的错误而不是真实原因）。
                  * catch 里只记录、不 finish；未 finish 的页由 finally 的 close() 统一收尾。 */

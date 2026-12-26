@@ -37,7 +37,6 @@ import androidx.compose.ui.window.DialogProperties
 /**
  * 关于窗口（安卓版）。
  *
- * 先生 2026-12-18：「顶栏右边要显示关于」。
  * 内容与 Web 版 `components/AboutDialog.tsx` 保持同一口径 —— 版本号、作者联系方式、
  * 开源地址、上游移植声明，一个不少。
  *
@@ -73,28 +72,21 @@ fun AboutDialog(version: String, onClose: () -> Unit) {
             decorFitsSystemWindows = false,
         ),
     ) {
-        // 🔴 2026-12-19 先生反馈「关于弹窗全透明，要半透明模糊」。
+        // 模糊由 MainActivity 的主界面层负责（Dialog 是独立 Window，
+        // 窗口内怎么加模糊都碰不到背后的主界面）：showAbout 时主界面
+        // Modifier.blur(2.dp) + PixelCopy 截图 blur(12dp) 动态刷新。
+        // Dialog 里只剩「关于面板」本身，不再铺 62% 黑遮罩。
         //
-        // 原因：面板背景用的渐变里，`PanelHighlightEnd` 的 alpha 是 0x00（全透明），
-        // 弹窗尺寸小、又直接压在模拟器画面上，透明那一段就把画面透出来了，
-        // 看着像没背景。
-        //
-        // 历史沿革（最终形态见下面 Box 的注释）：
-        //   v1 → 整层 62% 黑遮罩 + 窗口内 RenderEffect 模糊
-        //   v2 → 模糊搬到 MainActivity 主界面层（Dialog 是独立 Window，
-        //        窗口内怎么加模糊都碰不到背后的主界面）：showAbout 时主界面
-        //        Modifier.blur(2.dp) + PixelCopy 截图 blur(12dp) 动态刷新
-        //   v3 → 删掉那层 62% 黑遮罩（横屏时它没铺满全屏，露一圈很难看）
-        // 现在：模糊全部由主界面那一层负责，Dialog 里只剩「关于面板」本身。
+        // 面板背景渐变的 `PanelHighlightEnd` alpha 是 0x00（全透明）——
+        // 弹窗尺寸小、又直接压在模拟器画面上，透明那一段会把画面透出来，
+        // 不能让它当整块底色用。
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                // 🔴 2026-12-22 先生：「横屏时关于框和背景之间还有一层半透明框，
-                // 而且这个框没覆盖全屏，很难看 —— 移除该框，直接在模糊的背景上
-                // 叠加关于弹窗就行」。
-                // 之前这里铺的是 62% 黑遮罩（对齐 Web 版 .about-mask）。现在删掉：
-                // 底下的主界面已经有动态模糊（PixelCopy 截图 + blur 12dp），
-                // 不需要再压这一层暗膜。只保留点击层，点外部关闭。
+                // 不铺 62% 黑遮罩（Web 版 .about-mask）：
+                // 横屏时它铺不满全屏、露一圈很难看，而底下的主界面已经有
+                // 动态模糊（PixelCopy 截图 + blur 12dp），不需要再压这层暗膜。
+                // 只保留点击层，点外部关闭。
                 .clickable(onClick = onClose),
             contentAlignment = Alignment.Center,
         ) {
@@ -104,12 +96,9 @@ fun AboutDialog(version: String, onClose: () -> Unit) {
                 // 宽屏/横屏下别拉成一整行，限个最大宽度更像对话框。
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
-                // 🔴 2026-12-19 第三次修：上一版在这里加了 BlurEffect，结果
-                // **把弹窗自己的内容（标题、文字、按钮）也一起模糊了**，
-                // 而且遮罩铺满全屏，看起来就是「整屏模糊、连关于窗口都糊了」。
-                // BlurEffect 作用于整个 layer 的所有子内容，不能这么用。
-                // 现在去掉模糊，只保留半透明底色 —— 透过去还是能看出底下画面，
-                // 但字是清晰的。
+                // 这里不能用 BlurEffect：它作用于整个 layer 的所有子内容，
+                // **会把弹窗自己的标题、文字、按钮也一起模糊掉**。
+                // 只保留半透明底色 —— 透过去还是能看出底下画面，但字是清晰的。
                 .clip(RoundedCornerShape(12.dp))
                 .background(
                     // 上沿保留一点高光，但整体是**不透明 Panel 打底 + 半透明叠色**，
@@ -189,8 +178,7 @@ fun AboutDialog(version: String, onClose: () -> Unit) {
                 },
             )
 
-            /* 关于框里不再有诊断日志区块（先生 2026-12-25：「测试正常，可以撤掉
-             * 关于里面的诊断日志了」）。日志排查已完成，界面恢复干净。 */
+            /* 关于框里不放诊断日志区块（日志排查已完成，界面保持干净）。 */
         }
         }   // Box
     }

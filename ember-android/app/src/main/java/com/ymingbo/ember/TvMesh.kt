@@ -240,7 +240,6 @@ class TvMesh(
             val vcolBuf = if (vcols != null) uploadBytes(vcols) else 0
             val idxBuf = uploadShorts(faces)
 
-            Log.i(TAG, "${if (isRim) "rim" else "screen"}: $vertNum 顶点, ${faces.size / 3} 面")
             return TvMesh(
                 posBuf, normBuf, attr2Buf, attr2Size, vcolBuf, idxBuf, faces.size,
                 // screen 留 CPU 顶点供 getScreenRect 逐顶点投影；rim 不用
