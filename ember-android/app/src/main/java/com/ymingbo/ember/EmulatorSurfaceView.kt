@@ -1303,6 +1303,14 @@ class EmulatorSurfaceView @JvmOverloads constructor(
         val dy = if (prev == null) 0 else fy - prev.y
         lastFramePos = android.graphics.Point(fx, fy)
 
+        /* 触摸全程走位移路径，坐标送哨兵 -1、hasPointer = false ——
+           与 Web 端触摸路径（EmulatorCanvas.tsx handleTouchMove / handleTouchEnd）同一口径。
+           绝对坐标路径（hasPointer = true）是给 PC 鼠标未捕获态用的，两者不能混：
+           裕兴的 applyMouse 只看 hasPointer 分流，hasPointer 为真时走 setPointer
+           （目标 - 当前 的绝对值推进），为假时走 MouseMotion::take 的位移累加。
+           触摸板语义要的是位移：指针不跳到手指底下，只按手指挪了多少走多少。 */
+        val noPos = -1
+
         /* 触摸不能「按下即点击」：ACTION_DOWN 就直接发左键按下的话，想挪指针、
          * 拖着画、手指轻微抖动，全都会被客机当成一次点击，误触率极高。
          * 按触摸板标准做法分三步：
@@ -1318,11 +1326,8 @@ class EmulatorSurfaceView @JvmOverloads constructor(
                 tapStartY = event.y
                 tapMoved = false
                 tapDown = true
-                // 对照 Web 版 EmulatorCanvas.tsx:569：按下时发 `DOWN, x, y, 0, 0`
-                // （绝对坐标 + **零位移**），移动时才发 `MOVE, -1, -1, dx, dy`
-                // （**绝对坐标传 -1，只给位移**）。若每帧都送真实绝对坐标，
-                // 裕兴按绝对坐标定位，指针就会跟着手指跑过去。
-                emu.sendMouse(0, fx, fy, dx, dy, 0, hasPointer = true)
+                // 触控板语义：下指只是把手放上触摸板，不往客机发任何东西。
+                // （Web 端 handleTouchStart 同样只记基准点）
             }
 
             MotionEvent.ACTION_MOVE -> {
@@ -1333,8 +1338,9 @@ class EmulatorSurfaceView @JvmOverloads constructor(
                         tapMoved = true   // 超阈值：认定是拖，永不补点击
                     }
                 }
-                // 纯位移：绝对坐标传 -1，指针只按手指的位移量走、不跳到触摸点。
-                emu.sendMouse(0, -1, -1, dx, dy, 0, hasPointer = false)
+                // 位移路径：坐标送哨兵，带 hasPointer = false（见上方说明）。
+                // 裕兴的 move()、步步高 / 小霸王的 MouseMotion::take 都吃这条。
+                emu.sendMouse(0, noPos, noPos, dx, dy, 0, hasPointer = false)
             }
 
             MotionEvent.ACTION_UP -> {
@@ -1347,10 +1353,17 @@ class EmulatorSurfaceView @JvmOverloads constructor(
                 tapMoved = false
                 lastFramePos = null
                 if (isTap) {
-                    emu.sendMouse(1, fx, fy, 0, 0, 1, hasPointer = true)   // 按下
+                    /* 只发 DOWN，UP 交给下一帧的定时器发：裕兴读鼠标包要走 $4016
+                       的时钟位（MouseYuxing::write 移位），按键状态由 syncFrame 每帧
+                       锁存到 frameButtons_，loadPacket 才打进包里。DOWN/UP 连发时
+                       客机还没采到「按下」就被「抬起」覆盖，点不动。 */
+                    emu.sendMouse(1, noPos, noPos, 0, 0, 1, hasPointer = false)   // 按下
                     handler.postDelayed({
-                        emu.sendMouse(2, fx, fy, 0, 0, 0, hasPointer = true)   // 抬起
+                        emu.sendMouse(2, noPos, noPos, 0, 0, 0, hasPointer = false)   // 抬起
                     }, TAP_HOLD_MS)
+                } else {
+                    // 拖动结束：补一次 UP（Web 端 handleTouchEnd 的 else 分支）
+                    emu.sendMouse(2, noPos, noPos, 0, 0, 0, hasPointer = false)
                 }
             }
 

@@ -27,7 +27,7 @@ using nlohmann::json;
 namespace {
 
 constexpr const char* FORMAT_NAME = "ember-movie";
-/* 🔴 2026-12-24 二手审查 P2-13：录像升到 v2。
+/* 录像格式 v2。
  *
  * v1 的 mouse 记录只存 x/y（绝对坐标），没存 hasPointer —— 回放解码后 hasPointer
  * 恒为默认 false，裕兴机器走的是 move() 纯位移路径（见 yuxing.cpp applyMouse 的分流），

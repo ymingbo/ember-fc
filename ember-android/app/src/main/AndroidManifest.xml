@@ -3,6 +3,10 @@
 
     <!-- 裕兴联网需要网络权限（拨号走 WebSocket）。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 截图保存到相册：Android 10 起走 MediaStore 不需要权限，仅 9 及以下要这条。 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:allowBackup="false"

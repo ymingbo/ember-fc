@@ -141,32 +141,40 @@ private fun ToggleRow(label: String, hint: String, on: Boolean, onChange: (Boole
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = label, color = MachineSkin.TextPrimary, fontSize = 11.sp)
+            Text(text = label, color = MachineSkin.TextPrimary, fontSize = 9.sp)
             if (hint.isNotEmpty()) {
                 Text(text = hint, color = MachineSkin.TextMuted, fontSize = 9.sp, maxLines = 2)
             }
         }
+        ToggleSwitch(on, onChange)
+    }
+}
+
+/** 拨动开关本体（不含标签）。对应 Web 版 .switch 的滑块。 */
+@Composable
+private fun ToggleSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Box(
+        modifier = Modifier
+            .width(38.dp)
+            .height(20.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (on) MachineSkin.Accent.copy(alpha = 0.35f) else Color(0xFF3A434D))
+            .border(
+                1.dp,
+                if (on) MachineSkin.Accent.copy(alpha = 0.7f) else MachineSkin.BorderSide,
+                RoundedCornerShape(50),
+            )
+            .clickable { UiSfx.get(context).toggle(!on); onChange(!on) },
+        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
         Box(
             modifier = Modifier
-                .width(38.dp)
-                .height(20.dp)
+                .padding(horizontal = 3.dp)
+                .size(14.dp)
                 .clip(RoundedCornerShape(50))
-                .background(if (on) MachineSkin.Accent.copy(alpha = 0.35f) else Color(0xFF3A434D))
-                .border(
-                    1.dp,
-                    if (on) MachineSkin.Accent.copy(alpha = 0.7f) else MachineSkin.BorderSide,
-                    RoundedCornerShape(50),
-                ),
-            contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart,
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 3.dp)
-                    .size(14.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (on) MachineSkin.Accent else MachineSkin.TextMuted),
-            )
-        }
+                .background(if (on) MachineSkin.Accent else MachineSkin.TextMuted),
+        )
     }
 }
 
@@ -279,24 +287,34 @@ internal fun RenderPanel(
     onUse3d: (Boolean) -> Unit,
 ) {
     PanelCard(title = "渲染", modifier = Modifier.padding(top = 0.dp)) {
-        /* 画面色彩做成单颗循环切换按钮（不用一排三个分段按钮占满整行宽度）：
-         * 点一次 彩色→绿屏→黑白→彩色，按钮上直接显示**当前**是哪种，
-         * 右侧小字提示「点击循环」。横向只占一行的一半，省下的空间留给别的设置。
-         *
-         * 显示「当前」而不是「下一个」：这是状态按钮不是动作按钮 ——
-         * 扫一眼就知道画面正处在哪种色彩，不用担心点错。
-         */
         val colorIndex = colorMode.coerceIn(0, 2)
         val colorLabel = listOf("彩色", "绿屏", "黑白")[colorIndex]
+        val context = LocalContext.current
+
+        /* 两行按三列对齐排布（对齐 Web 版 .render-mode-row / .render-options 的语义）：
+         *     标签列    开关列          按钮列
+         *   3D 电视   [开关]          [彩色 ▸]
+         *   扫描线    [开关]   [保存当前画面]
+         * 标签后面紧跟开关（不拉满整行），开关列等宽、按钮列等宽 ——
+         * 两行的开关上下对齐、两颗按钮上下对齐，看着才齐整。 */
+        val labelWidth = 56.dp
+        val switchWidth = 46.dp
+        val buttonWidth = 116.dp
+
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("画面色彩", color = MachineSkin.TextPrimary, fontSize = 12.sp,
-                modifier = Modifier.weight(1f))
+            Text("3D 电视", color = MachineSkin.TextPrimary, fontSize = 12.sp,
+                modifier = Modifier.width(labelWidth))
+            Box(Modifier.width(switchWidth), contentAlignment = Alignment.CenterStart) {
+                ToggleSwitch(use3d, onUse3d)
+            }
+            Spacer(Modifier.weight(1f))
             var colorPressed by remember { mutableStateOf(false) }
             Box(
                 modifier = Modifier
+                    .width(buttonWidth)
                     .offset(y = if (colorPressed) 1.dp else 0.dp)
                     .keycap(pressed = colorPressed, radius = 4.dp)
                     .pointerInput(colorIndex) {
@@ -306,15 +324,13 @@ internal fun RenderPanel(
                                 tryAwaitRelease()
                                 colorPressed = false
                             },
-                            // 三档循环：0→1→2→0
                             onTap = { onColorMode((colorIndex + 1) % 3) },
                         )
                     }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    /* 色块：一眼看出当前是哪种（彩=三色渐变 / 绿=磷光绿 / 灰=灰白）。 */
                     Box(
                         modifier = Modifier
                             .size(10.dp)
@@ -341,18 +357,32 @@ internal fun RenderPanel(
                 }
             }
         }
-        ToggleRow(
-            label = "扫描线",
-            hint = "模拟 CRT 的隔行暗纹",
-            on = scanlines,
-            onChange = onScanlines,
-        )
-        ToggleRow(
-            label = "3D 电视",
-            hint = "带外壳的立体电视机（与网页版同一套渲染管线）",
-            on = use3d,
-            onChange = onUse3d,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("扫描线", color = MachineSkin.TextPrimary, fontSize = 12.sp,
+                modifier = Modifier.width(labelWidth))
+            Box(Modifier.width(switchWidth), contentAlignment = Alignment.CenterStart) {
+                ToggleSwitch(scanlines, onScanlines)
+            }
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .width(buttonWidth)
+                    .keycap(radius = 4.dp)
+                    .pointerInput(controller.frameWidth, controller.frameHeight) {
+                        detectTapGestures(onTap = {
+                            saveScreenshot(context, controller)
+                        })
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("保存当前画面", color = Color(0xFFE9EFF5), fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold)
+            }
+        }
         /* 3D 状态不直显在界面上（调试信息不留在界面上）；
            失败原因经 report3d 弹一次性 Toast。 */
     }
@@ -956,6 +986,7 @@ internal fun SlotPanel(controller: EmulatorController) {
                     var anchorLeftPx by remember { mutableIntStateOf(0) }
                     var anchorTopPx by remember { mutableIntStateOf(0) }
                     var anchorBottomPx by remember { mutableIntStateOf(0) }
+                    var anchorWidthPx by remember { mutableIntStateOf(0) }
                     val current = row.card?.name ?: "空"
                     Box(modifier = Modifier.weight(1f)) {
                         Row(
@@ -967,6 +998,7 @@ internal fun SlotPanel(controller: EmulatorController) {
                                     anchorLeftPx = position.x.toInt().coerceAtLeast(0)
                                     anchorTopPx = position.y.toInt()
                                     anchorBottomPx = anchorTopPx + coords.size.height
+                                    anchorWidthPx = coords.size.width
                                 }
                                 .background(
                                     Brush.verticalGradient(listOf(Color(0xFF39424B), Color(0xFF2A323A))),
@@ -999,7 +1031,7 @@ internal fun SlotPanel(controller: EmulatorController) {
                             anchorLeftPx = anchorLeftPx,
                             anchorTopPx = anchorTopPx,
                             anchorBottomPx = anchorBottomPx,
-                            menuWidthDp = 240.dp,
+                            anchorWidthPx = anchorWidthPx,
                             maxMenuHeightDp = 300.dp,
                         ) {
                             Text(
@@ -1007,7 +1039,6 @@ internal fun SlotPanel(controller: EmulatorController) {
                                 color = Color(0xFFECF1F6),
                                 fontSize = 12.sp,
                                 modifier = Modifier
-                                    .fillMaxWidth()
                                     .clickable {
                                         expanded = false
                                         if (row.card != null) {
@@ -1025,7 +1056,6 @@ internal fun SlotPanel(controller: EmulatorController) {
                                     color = if (selected) Color(0xFFFFC857) else Color(0xFFECF1F6),
                                     fontSize = 12.sp,
                                     modifier = Modifier
-                                        .fillMaxWidth()
                                         .clickable {
                                             expanded = false
                                             val ok = if (choice.kind == "rom" && choice.file != null)
@@ -1045,7 +1075,6 @@ internal fun SlotPanel(controller: EmulatorController) {
                                     color = Color(0xFFECF1F6),
                                     fontSize = 12.sp,
                                     modifier = Modifier
-                                        .fillMaxWidth()
                                         .clickable {
                                             expanded = false
                                             pendingSlot = row.slot
@@ -1067,5 +1096,74 @@ internal fun SlotPanel(controller: EmulatorController) {
                 )
             }
         }
+    }
+}
+
+/**
+ * 保存当前画面为 PNG（对应 Web 版 captureScreenshot）。
+ *
+ * 画面就取控制器最近一帧的 RGBA 像素 —— 与屏幕上显示的同源，不走屏幕抓屏，
+ * 所以分辨率恒定、不受缩放影响。
+ *
+ * 核心帧缓冲的 alpha 不参与显示（很多像素 alpha 为 0），直接当 Bitmap 用会出现
+ * 半透明发灰 —— 照 Web 版的做法把 alpha 全置 255。
+ *
+ * 落盘走 MediaStore 进相册（Pictures/ember）：Android 10 以上不需要任何权限；
+ * Android 9 及以下写公共目录要 WRITE_EXTERNAL_STORAGE，在 Manifest 里声明。
+ */
+internal fun saveScreenshot(context: android.content.Context, controller: EmulatorController) {
+    val w = controller.frameWidth
+    val h = controller.frameHeight
+    val src = controller.frameBuffer
+    if (w <= 0 || h <= 0 || src.size < w * h * 4) {
+        android.widget.Toast.makeText(context, "当前没有画面可截", android.widget.Toast.LENGTH_SHORT).show()
+        return
+    }
+    try {
+        /* 复制一份并把 alpha 全置 255：Bitmap 用 ARGB_8888，RGBA 次序与内存一致。 */
+        val pixels = src.copyOf(w * h * 4)
+        var i = 3
+        while (i < pixels.size) {
+            pixels[i] = 255.toByte()
+            i += 4
+        }
+        val bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(pixels))
+
+        val ts = java.text.SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", java.util.Locale.US)
+            .format(java.util.Date())
+        val fileName = "ember-$ts.png"
+
+        val resolver = context.contentResolver
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ember")
+            }
+            val uri = resolver.insert(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
+            )
+            if (uri == null) {
+                bitmap.recycle()
+                android.widget.Toast.makeText(context, "保存失败", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            resolver.openOutputStream(uri)?.use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_PICTURES,
+            ).let { java.io.File(it, "ember") }
+            if (!dir.exists()) dir.mkdirs()
+            val file = java.io.File(dir, fileName)
+            java.io.FileOutputStream(file).use {
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        bitmap.recycle()
+        android.widget.Toast.makeText(context, "已保存到相册 Pictures/ember", android.widget.Toast.LENGTH_SHORT).show()
+    } catch (_: Exception) {
+        android.widget.Toast.makeText(context, "保存失败", android.widget.Toast.LENGTH_SHORT).show()
     }
 }

@@ -175,7 +175,7 @@ export function SlideSelect({
           setOpen((v) => !v);
         }}
       >
-        {displayText}
+        <span className="slide-select-text">{displayText}</span>
       </button>
 
       {mounted && pos && (

@@ -355,10 +355,12 @@ internal fun MachineTopBar(
         )
         with(density) { m.size.width.toDp() }
     }
+    /* 三颗按钮文案固定两字（键盘/手柄/全屏），不随开关态扩成四字：
+       四字会把按钮撑宽、挤坏顶栏布局。开关态靠 .on 高亮 + 图标染色表达。 */
     val chipLabelWidths = listOf(
-        chipTextWidth(if (keyboardOn) "收起键盘" else "键盘"),
-        chipTextWidth(if (padOn) "收起手柄" else "手柄"),
-        chipTextWidth(if (fullscreenOn) "退出全屏" else "全屏"),
+        chipTextWidth("键盘"),
+        chipTextWidth("手柄"),
+        chipTextWidth("全屏"),
     )
     /* 每颗按钮在展开态的宽度 = 图标 14dp + 间距 3dp + 文字宽 + 左右内边距 8dp*2。 */
     val chipExpandedWidth = chipLabelWidths.fold(0.dp) { acc, w ->
@@ -677,7 +679,7 @@ internal fun MachineTopBar(
             TopBarChip(
                 /* 有 icon 时 label 不再渲染（顶栏只留图标）。
                    仍传非空串是为将来恢复文字留口子，也方便无障碍读屏取名字。 */
-                label = if (keyboardOn) "收起键盘" else "键盘",
+                label = "键盘",
                 active = keyboardOn,
                 onClick = onToggleKeyboard,
                 icon = TopBarIcon.Keyboard,
@@ -687,7 +689,7 @@ internal fun MachineTopBar(
         // 关于：最右侧固定入口。
         /* 手柄开关放在键盘左边，与 Web 版顶栏 topbar-pad / topbar-kb 相邻的顺序一致。 */
         TopBarChip(
-            label = if (padOn) "收起手柄" else "手柄",
+            label = "手柄",
             active = padOn,
             onClick = onTogglePad,
             icon = TopBarIcon.Gamepad,
@@ -695,7 +697,7 @@ internal fun MachineTopBar(
         )
         /* 全屏：放在「关于」前面。 */
         TopBarChip(
-            label = if (fullscreenOn) "退出全屏" else "全屏",
+            label = "全屏",
             active = fullscreenOn,
             onClick = onToggleFullscreen,
             icon = TopBarIcon.Fullscreen,

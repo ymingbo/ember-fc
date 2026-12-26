@@ -41,7 +41,7 @@ android {
         minSdk 24
         targetSdk 34
         // versionCode 独立递增，保证可覆盖安装旧安卓版。
-        versionCode 210
+        versionCode 225
         versionName '1.5.3'
         // 关于弹窗显示的版本号。与 versionName 同源，改版本号只需改上面两行。
         buildConfigField 'String', 'APP_VERSION', '"1.5.3"'

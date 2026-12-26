@@ -57,7 +57,7 @@ def sha256_bytes(data: bytes) -> str:
 
 
 def package_name(version: str) -> str:
-    # v5.9（先生指示）：外层分发包不再用 .gz，直接 .tar（解压即镜像归档）。
+    # 外层分发包用 .tar 而不用 .gz（解压即镜像归档）。
     return DIST / f"{IMAGE_REPO}-{version}-linux-amd64.tar"
 
 
@@ -96,7 +96,7 @@ def _write_reproducible_tgz(root: Path, members: list[str], output: Path) -> Non
             info.uname = info.gname = "root"
             with open(root / member, "rb") as handle:
                 archive.addfile(info, handle)
-    # v5.9：外层不再 gzip（先生指示直接 .tar），mtime 钉死保证可复现。
+    # 外层不 gzip（直接 .tar），mtime 钉死保证可复现。
     output.write_bytes(buffer.getvalue())
 
 

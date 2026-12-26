@@ -51,6 +51,8 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.runtime.Composable
@@ -80,6 +82,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.PlatformTextStyle
@@ -720,6 +723,7 @@ private fun DropdownMenuExpander(
     var anchorLeftPx by remember { mutableIntStateOf(0) }
     var anchorTopPx by remember { mutableIntStateOf(0) }
     var anchorBottomPx by remember { mutableIntStateOf(0) }
+    var anchorWidthPx by remember { mutableIntStateOf(0) }
 
     Box {
         Row(
@@ -731,6 +735,7 @@ private fun DropdownMenuExpander(
                     anchorLeftPx = position.x.toInt().coerceAtLeast(0)
                     anchorTopPx = position.y.toInt()
                     anchorBottomPx = anchorTopPx + coords.size.height
+                    anchorWidthPx = coords.size.width
                 }
                 .background(
                     vg(listOf(Color(0xFF39424B), Color(0xFF2A323A))),
@@ -758,7 +763,7 @@ private fun DropdownMenuExpander(
             anchorLeftPx = anchorLeftPx,
             anchorTopPx = anchorTopPx,
             anchorBottomPx = anchorBottomPx,
-            menuWidthDp = 300.dp,
+            anchorWidthPx = anchorWidthPx,
             maxMenuHeightDp = 320.dp,
         ) {
             for (category in categories) {
@@ -775,7 +780,6 @@ private fun DropdownMenuExpander(
                         color = if (item.file == selectedFile) LedAmber else Color(0xFFECF1F6),
                         fontSize = 12.sp,
                         modifier = Modifier
-                            .fillMaxWidth()
                             .clickable {
                                 expanded = false
                                 onPick(item)
@@ -1965,6 +1969,7 @@ private fun PrinterSelect(
     var anchorLeftPx by remember { mutableIntStateOf(0) }
     var anchorTopPx by remember { mutableIntStateOf(0) }
     var anchorBottomPx by remember { mutableIntStateOf(0) }
+    var anchorWidthPx by remember { mutableIntStateOf(0) }
     Box {
         Row(
             modifier = Modifier
@@ -1976,6 +1981,7 @@ private fun PrinterSelect(
                     anchorLeftPx = position.x.toInt().coerceAtLeast(0)
                     anchorTopPx = position.y.toInt()
                     anchorBottomPx = anchorTopPx + coords.size.height
+                    anchorWidthPx = coords.size.width
                 }
                 .background(Color(0xFF302F28), RoundedCornerShape(3.dp))
                 .border(1.dp, Color(0xFF504638), RoundedCornerShape(3.dp))
@@ -1999,7 +2005,7 @@ private fun PrinterSelect(
             anchorLeftPx = anchorLeftPx,
             anchorTopPx = anchorTopPx,
             anchorBottomPx = anchorBottomPx,
-            menuWidthDp = 200.dp,
+            anchorWidthPx = anchorWidthPx,
             maxMenuHeightDp = 300.dp,
         ) {
             options.forEachIndexed { index, label ->
@@ -2008,7 +2014,6 @@ private fun PrinterSelect(
                     color = if (index == selected) LedAmber else Color(0xFFECF1F6),
                     fontSize = 12.sp,
                     modifier = Modifier
-                        .fillMaxWidth()
                         .clickable {
                             expanded = false
                             onSelect(index)
@@ -2724,18 +2729,16 @@ fun TapePanel(controller: EmulatorController) {
 
 /* ------------------------------------------------------------------ 滑动展开的下拉菜单 */
 
-/** 下拉菜单展开动效：从锚点那一侧滑出 + 淡入（向下弹从上沿滑下，向上弹从下沿滑上）。
+/** 下拉菜单：从触发框边缘向外展开（向下弹顶边固定往下长，向上弹底边固定往上长）。
  *
- *  Material3 的 DropdownMenu 自带的是缩放淡入，这里统一换成「滑动展开」——
- *  所有下拉菜单（软盘、打印机、扩展槽、机型）用同一套观感。
- *
- *  定位用调用方传入的 anchor 窗口坐标（anchorLeft/anchorTop/anchorBottom 像素），
- *  与机型选择器一致：左边缘贴住触发框，横屏不越界；下方放不下才向上弹。
+ *  所有下拉菜单（软盘、打印机、扩展槽、机型）共用这一套定位与动效。
+ *  左边缘贴住触发框，横屏不越界；下方放不下才向上弹；内容超出可用空间就内部滚动。
  *
  *  @param expanded   用户意图（true=展开）
  *  @param onDismiss  点外部/返回键要收起（只负责把 expanded 置 false）
- *  @param anchorLeftPx / anchorTopPx / anchorBottomPx  触发框在窗口中的像素坐标
- *  @param menuWidthDp  菜单宽度（dp）；高度由内容决定，滑入位移按实际高度算
+ *  @param anchorLeftPx / anchorTopPx / anchorBottomPx / anchorWidthPx
+ *                      触发框在窗口中的像素矩形（来自触发框的 onGloballyPositioned）
+ *  @param maxMenuHeightDp 菜单高度上限（dp）；实际高度按内容算，再受可用空间限制
  *  @param content     菜单内容（面板本身）
  */
 @Composable
@@ -2745,7 +2748,7 @@ internal fun SlideMenuPopup(
     anchorLeftPx: Int,
     anchorTopPx: Int,
     anchorBottomPx: Int,
-    menuWidthDp: Dp,
+    anchorWidthPx: Int,
     maxMenuHeightDp: Dp = 420.dp,
     minMenuHeightDp: Dp = 120.dp,
     content: @Composable () -> Unit,
@@ -2757,25 +2760,45 @@ internal fun SlideMenuPopup(
     if (!shown) return
 
     val density = LocalDensity.current
-    val metrics = LocalContext.current.resources.displayMetrics
-    val screenHeightPx = metrics.heightPixels
     val gapPx = with(density) { 6.dp.roundToPx() }
     val maxMenuHeightPx = with(density) { maxMenuHeightDp.roundToPx() }
     val minMenuHeightPx = with(density) { minMenuHeightDp.roundToPx() }
-    val spaceAbove = anchorTopPx
-    val spaceBelow = screenHeightPx - anchorBottomPx
-    val openUp = spaceBelow < minMenuHeightPx && spaceAbove > spaceBelow
-    val availableHeightPx = if (openUp) {
-        (spaceAbove - gapPx).coerceAtLeast(minMenuHeightPx)
-    } else {
-        (spaceBelow - gapPx).coerceAtLeast(minMenuHeightPx)
+    val anchorWidthDp = with(density) { anchorWidthPx.toDp() }
+    /* 菜单可用的最大宽度：触发框左缘到屏幕右缘，且不小于触发框宽。 */
+    val menuMaxWidthDp = with(density) {
+        (LocalConfiguration.current.screenWidthDp.dp - anchorLeftPx.toDp())
+            .coerceAtLeast(anchorWidthDp)
     }
-    val menuHeightPx = minOf(maxMenuHeightPx, availableHeightPx)
-    val menuHeightDp = with(density) { menuHeightPx.toDp() }
-    val menuWidthPx = with(density) { menuWidthDp.roundToPx() }
 
+    /* 触发框用调用方给的矩形（anchorTopPx / anchorBottomPx / anchorLeftPx，来自
+       触发框的 onGloballyPositioned）；可用高度取 Configuration.screenHeightDp
+       （已扣系统栏，沉浸式全屏下等于可用高度；displayMetrics 在此会多算一个
+       系统栏，导致高度上限偏大）。 */
+    val screenHeightPx = with(density) {
+        LocalConfiguration.current.screenHeightDp.dp.roundToPx()
+    }
+    val spaceAbove = anchorTopPx
+    val spaceBelow = (screenHeightPx - anchorBottomPx).coerceAtLeast(0)
+
+    /* 高度上限：下方放不下最小菜单且上方更宽敞时按上方算，否则按下方算；
+       空间不足就矮一点走内部滚动，不硬撑到超出可用空间。 */
+    val openUpForHeight = spaceBelow < minMenuHeightPx && spaceAbove > spaceBelow
+    val availableHeightPx = if (openUpForHeight) {
+        (spaceAbove - gapPx).coerceAtLeast(0)
+    } else {
+        (spaceBelow - gapPx).coerceAtLeast(0)
+    }
+    val menuHeightPx = minOf(maxMenuHeightPx, availableHeightPx, screenHeightPx)
+    val menuHeightDp = with(density) { menuHeightPx.toDp() }
+
+    /* 动画的 expandFrom 在首次组合就要读，所以先按上面的空间判据估一个方向；
+       provider 每次定位会按真实高度改写它。 */
+    val openUpState = remember(
+        spaceAbove, spaceBelow, menuHeightPx,
+    ) { mutableStateOf(spaceBelow < menuHeightPx && spaceAbove > spaceBelow) }
     val positionProvider = remember(
-        anchorLeftPx, anchorTopPx, anchorBottomPx, gapPx, openUp, menuWidthPx,
+        anchorLeftPx, anchorTopPx, anchorBottomPx, gapPx,
+        minMenuHeightPx, maxMenuHeightPx, anchorWidthPx, screenHeightPx,
     ) {
         object : PopupPositionProvider {
             override fun calculatePosition(
@@ -2785,13 +2808,25 @@ internal fun SlideMenuPopup(
                 popupContentSize: IntSize,
             ): IntOffset {
                 val maxX = (windowSize.width - popupContentSize.width).coerceAtLeast(0)
-                val x = anchorLeftPx.coerceIn(0, maxX)
+                val need = popupContentSize.height
+                /* 锚点全 0 说明 onGloballyPositioned 还没来（如旋转后），退回
+                   anchorBounds，避免以 (0,0) 当锚点把菜单甩到屏幕顶部。 */
+                val haveAnchor = anchorTopPx > 0 || anchorBottomPx > 0
+                val top = if (haveAnchor) anchorTopPx else anchorBounds.top
+                val bottom = if (haveAnchor) anchorBottomPx else anchorBounds.bottom
+                val left = if (haveAnchor) anchorLeftPx else anchorBounds.left
+                val x = left.coerceIn(0, maxX)
+                /* 上下空间与 maxY 同取 windowSize（弹窗窗口高度）。 */
+                val above = top
+                val below = windowSize.height - bottom
+                val openUp = below < need && above > below
+                openUpState.value = openUp
                 val yRaw = if (openUp) {
-                    anchorTopPx - popupContentSize.height - gapPx
+                    top - need - gapPx
                 } else {
-                    anchorBottomPx + gapPx
+                    bottom + gapPx
                 }
-                val maxY = (windowSize.height - popupContentSize.height).coerceAtLeast(0)
+                val maxY = (windowSize.height - need).coerceAtLeast(0)
                 return IntOffset(x, yRaw.coerceIn(0, maxY))
             }
         }
@@ -2810,21 +2845,27 @@ internal fun SlideMenuPopup(
     ) {
         AnimatedVisibility(
             visibleState = visibleState,
+            /* 从框体边缘往外长：向下弹顶边固定往下展开（Top），向上弹底边固定
+               往上展开（Bottom）。clip 必须为 true，否则走缩放、锚点落在内容中心。 */
             enter = fadeIn(animationSpec = tween(durationMillis = 120)) +
-                slideInVertically(
+                expandVertically(
                     animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    initialOffsetY = { fullHeight -> if (openUp) fullHeight else -fullHeight },
+                    expandFrom = if (openUpState.value) Alignment.Bottom else Alignment.Top,
+                    clip = true,
                 ),
             exit = fadeOut(animationSpec = tween(durationMillis = 110)) +
-                slideOutVertically(
+                shrinkVertically(
                     animationSpec = tween(durationMillis = 140),
-                    targetOffsetY = { fullHeight -> if (openUp) fullHeight else -fullHeight },
+                    shrinkTowards = if (openUpState.value) Alignment.Bottom else Alignment.Top,
+                    clip = true,
                 ),
         ) {
-            /* 用 Column 承载内容：调用方直接列多个选项，Box 会把它们叠在同一位置。 */
+            /* Column 承载内容（多个选项列下去，Box 会全叠在同一位置）。
+               宽度下限取触发框宽 —— 左右对齐；内容文字更长时才把菜单撑宽，
+               上限是触发框左缘到屏幕右缘的剩余宽度。 */
             Column(
                 Modifier
-                    .width(menuWidthDp)
+                    .widthIn(min = anchorWidthDp, max = menuMaxWidthDp)
                     .heightIn(max = menuHeightDp)
                     .background(Color(0xFF232A32), RoundedCornerShape(4.dp))
                     .border(1.dp, PanelBorder, RoundedCornerShape(4.dp))
@@ -2838,7 +2879,7 @@ internal fun SlideMenuPopup(
 
 /* ------------------------------------------------------------------ 机型选择器 */
 
-/** 机型选择器（恢复实现）：点击选择框在**上方**弹出可滚动清单。 */
+/** 机型选择器：选择框 + 「浏览」键，点击选择框弹出可滚动机型清单。 */
 @Composable
 fun MachinePicker(
     controller: EmulatorController,
@@ -2855,6 +2896,7 @@ fun MachinePicker(
     var anchorTopPx by remember { mutableIntStateOf(0) }
     var anchorBottomPx by remember { mutableIntStateOf(0) }
     var anchorLeftPx by remember { mutableIntStateOf(0) }
+    var anchorWidthPx by remember { mutableIntStateOf(0) }
 
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2866,6 +2908,7 @@ fun MachinePicker(
                         anchorLeftPx = position.x.toInt().coerceAtLeast(0)
                         anchorTopPx = top
                         anchorBottomPx = top + coords.size.height
+                        anchorWidthPx = coords.size.width
                     }
                     .background(Color(0xFF222931), RoundedCornerShape(2.dp))
                     .border(1.dp, PanelBorder, RoundedCornerShape(2.dp))
@@ -2876,7 +2919,7 @@ fun MachinePicker(
                 Text(
                     label,
                     color = if (label == "请选择机型或卡带") Color(0xFF8A94A0) else Color(0xFFECF1F6),
-                    fontSize = 12.sp,
+                    fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2884,22 +2927,40 @@ fun MachinePicker(
             HardwareKey("浏览", onBrowseLocal)
         }
 
-        /* 机型清单优先向下，下方空间不足才向上弹（SlideMenuPopup 内部按锚点算）。 */
-        val density = LocalDensity.current
-        val screenWidthPx = LocalContext.current.resources.displayMetrics.widthPixels
-        val menuWidthDp = with(density) {
-            ((screenWidthPx - anchorLeftPx).coerceAtLeast(1) / density.density).dp
-        }
         SlideMenuPopup(
             expanded = expanded,
             onDismiss = { expanded = false },
             anchorLeftPx = anchorLeftPx,
             anchorTopPx = anchorTopPx,
             anchorBottomPx = anchorBottomPx,
-            menuWidthDp = menuWidthDp,
+            anchorWidthPx = anchorWidthPx,
             maxMenuHeightDp = 420.dp,
             minMenuHeightDp = 160.dp,
         ) {
+            /* 当前跑的是本地 ROM 时，列表最上面多出「本地 ROM」一组（对齐 Web 版
+               SlideSelect 的 group: '本地 ROM'）。只显示当前这个文件名。 */
+            if (currentFromLocal && !currentRomName.isNullOrEmpty()) {
+                Text(
+                    "本地 ROM",
+                    color = LedAmber,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                Row(
+                    Modifier
+                        .clickable { expanded = false }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        currentRomName,
+                        color = Color(0xFFECF1F6),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
             for ((group, groupEntries) in groups) {
                 Text(
                     "内置 · $group",
@@ -2910,7 +2971,7 @@ fun MachinePicker(
                 )
                 for (entry in groupEntries) {
                     Row(
-                        Modifier.fillMaxWidth()
+                        Modifier
                             .clickable {
                                 expanded = false
                                 onPicked(entry)
@@ -2923,7 +2984,6 @@ fun MachinePicker(
                             color = Color(0xFFECF1F6),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
                         )
                     }
                 }

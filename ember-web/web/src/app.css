@@ -1159,9 +1159,15 @@ body {
 .color-cycle.color-color { color: #e9eff5; }
 .color-cycle.color-green { color: #98e6a0; }
 .color-cycle.color-gray { color: #d0d4d8; }
-.render-options { flex-wrap: wrap; }
+.render-mode-row { flex-wrap: nowrap; }
+.render-mode-row .periph-select { flex: 1 1 auto; min-width: 0; padding-block: 5px; }
+.render-mode-row .btn { flex: 0 0 auto; }
+.render-mode-row .btn-compact { padding-inline: 6px; }
+.render-mode-row .color-cycle { padding: 5px 8px; font-size: 11px; }
+.render-options { flex-wrap: nowrap; align-items: center; }
 .render-options .btn { flex: 0 0 auto; }
 .render-options .mini-btn { min-height: 0; }
+.render-options .switch { flex: 1 1 auto; font-size: 11px; }
 .render-shot { flex: 0 0 auto; }
 .inline-mute { flex: 0 0 auto; margin-left: 4px; }
 
@@ -1704,7 +1710,7 @@ body {
    不参与 flex 伸展：下拉框占满剩余宽度，按钮保持内容宽度。 */
 .machine-browse {
   flex: 0 0 auto;
-  padding: 9px 12px;
+  padding: 7px 12px;
   white-space: nowrap;
 }
 
@@ -1722,7 +1728,7 @@ body {
 .machine-select {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 9px 10px;
+  padding: 7px 10px;
   font-size: 12px;
   font-weight: 600;
   font-family: inherit;
@@ -2034,6 +2040,17 @@ input[type='range'] {
   border-radius: 2px;
   box-shadow: var(--debevel);
   cursor: pointer;
+}
+
+/* 触发框里显示的文字单独定字号：框本身的字号与内边距保持原样（框不变），
+   只把「请选择机型或卡带」「3D 电视」这类框内文字缩小。 */
+.machine-select .slide-select-text,
+.slot-select .slide-select-text {
+  font-size: 13px;
+}
+
+.periph-select .slide-select-text {
+  font-size: 13px;
 }
 
 .machine-select, .panel .periph-select {

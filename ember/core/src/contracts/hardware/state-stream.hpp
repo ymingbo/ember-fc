@@ -35,7 +35,7 @@ constexpr std::uint32_t stateTag(const char (&name)[5]) {
          (static_cast<std::uint32_t>(static_cast<unsigned char>(name[2])) << 16U) | (static_cast<std::uint32_t>(static_cast<unsigned char>(name[3])) << 24U);
 }
 
-/* 🟢 2026-12-25 第三方审查 P3-13：存档格式版本号。
+/* 存档格式版本号。
  *
  * 以前整个存档流只有 4 字符段标记，没有版本字段：存档格式一变（比如某段
  * 元素宽度从 uint32 改成 int64），旧存档在新版本里打开只能靠「段标记不符」
@@ -167,7 +167,7 @@ class StateReader {
     return value;
   }
 
-  /* 🔴 2026-12-24 第三方审查 P1-9：先校验、后分配。
+  /* 先校验、后分配。
      count() 只保证「这个数字不超过上限」，**不保证文件里真有这么多字节**。
      调用方若直接 resize(count(limit)) 再读，一个几百字节的畸形存档
      （段标记 + 数量 0x01000000）就能让进程先分配 64MB/128MB，然后才抛 corrupt。
