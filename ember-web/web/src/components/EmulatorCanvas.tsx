@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { MouseEventKind, MouseButtons } from '../types/ember';
 import { createTvRenderer, getLastTvError, type TvRenderer } from '../render/tvRenderer';
 import { renderModeLabels, tintPixels, type RenderMode, type ScreenColor } from '../render/displayEffects';
@@ -75,7 +75,12 @@ interface LockableKeyboard { lock?: (keys?: string[]) => void; unlock?: () => vo
 const keyboardApi = (): LockableKeyboard | undefined =>
   (navigator as Navigator & { keyboard?: LockableKeyboard }).keyboard;
 
-export function EmulatorCanvas({
+/** 顶栏等外部入口可调用的方法：按「点画面捕获」同一套流程进入捕获。 */
+export interface EmulatorCanvasHandle {
+  capture: () => void;
+}
+
+export const EmulatorCanvas = forwardRef<EmulatorCanvasHandle, EmulatorCanvasProps>(function EmulatorCanvas({
   getFramebuffer,
   width = 256,
   height = 240,
@@ -91,7 +96,7 @@ export function EmulatorCanvas({
   smooth = false,
   onPanelControl,
   panelVolume,
-}: EmulatorCanvasProps) {
+}, ref) {
   const renderPath = mode === 'webgl' || mode === 'canvas2d' ? mode : 'scanlines';
   const displayRef = useRef({ mode, screenColor });
   displayRef.current = { mode, screenColor };
@@ -400,6 +405,9 @@ export function EmulatorCanvas({
       /* lock 调用本身抛异常：不进全屏，保持未捕获态 */
     }
   }, [mouseEnabled, lockEscapeOnCapture]);
+
+  /* 供顶栏全屏按钮调用：与「锁定 Esc 后点击画面」走同一条 captureMouse 流程。 */
+  useImperativeHandle(ref, () => ({ capture: captureMouse }), [captureMouse]);
 
   /** 退出捕获（双击右键走这里）：解除 Esc 锁定、退出指针捕获、退出全屏。
      releasingRef 标记「主动退出」，pointerlockchange 里据此区分
@@ -1268,4 +1276,4 @@ export function EmulatorCanvas({
       )}
     </>
   );
-}
+});

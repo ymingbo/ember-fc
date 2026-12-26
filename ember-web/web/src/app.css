@@ -875,6 +875,7 @@ body {
 
   /* 手柄 / 键盘按钮在手机上只剩图标：文字藏在 .lbl-full 里。
      等宽 + flex 居中，两个按钮的键帽和图标都完全对齐。 */
+  .topbar-fullscreen,
   .topbar-pad,
   .topbar-kb {
     box-sizing: border-box;
@@ -952,6 +953,7 @@ body {
     padding: 0 3px;
   }
 
+  .topbar-fullscreen,
   .topbar-pad,
   .topbar-kb {
     width: 30px;
@@ -2322,7 +2324,8 @@ input[type='range'] {
   border-bottom-width: 1px;
 }
 
-/* 顶栏触屏手柄开关：外观与键盘按钮一致，两个并排算一组功能钮 */
+/* 顶栏全屏捕获按钮：外观与键盘/手柄按钮一致，三个并排算一组功能钮 */
+.topbar-fullscreen,
 .topbar-pad {
   padding: 3px 9px;
   font-size: 12px;
@@ -2339,16 +2342,19 @@ input[type='range'] {
   transition: transform 60ms linear, border-bottom-width 60ms linear, color 120ms;
 }
 
+.topbar-fullscreen:active,
 .topbar-pad:active {
   transform: translateY(1px);
   border-bottom-width: 1px;
 }
 
+.topbar-fullscreen:hover,
 .topbar-pad:hover {
   color: var(--text-primary);
   border-color: var(--border-strong);
 }
 
+.topbar-fullscreen.on,
 .topbar-pad.on {
   color: var(--accent);
   border-color: var(--accent-strong);

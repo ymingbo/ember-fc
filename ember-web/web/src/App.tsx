@@ -3,7 +3,7 @@ import { SoftwareDiskDialog } from './components/SoftwareDiskDialog';
 import { NetworkModem } from './components/NetworkModem';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEmulator } from './hooks/useEmulator';
-import { EmulatorCanvas } from './components/EmulatorCanvas';
+import { EmulatorCanvas, type EmulatorCanvasHandle } from './components/EmulatorCanvas';
 import { renderModeLabels, screenColors, type RenderMode, type ScreenColor } from './render/displayEffects';
 import { KeyboardController } from './components/KeyboardController';
 import { OnScreenController } from './components/OnScreenController';
@@ -126,7 +126,7 @@ const RELEASE_VERSION: string = '1.5.3';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.17.61';
+export const WORK_VERSION: string = '3.17.62';
 
 /**
  * 关于框里显示的版本串（先生 2026-12-22 定）。
@@ -635,6 +635,8 @@ export default function App() {
      所以用 ResizeObserver 跟画面区和内容区，窗口尺寸/方向变了也重算。 */
   const panelBodyRef = useRef<HTMLDivElement | null>(null);
   const screenAreaRef = useRef<HTMLElement | null>(null);
+  /* 顶栏全屏按钮要调 EmulatorCanvas 的 captureMouse —— 与「锁定 Esc 后点画面」同一条流程。 */
+  const canvasHandleRef = useRef<EmulatorCanvasHandle | null>(null);
   useEffect(() => {
     const area = screenAreaRef.current;
     const body = panelBodyRef.current;
@@ -1200,9 +1202,11 @@ export default function App() {
                    那里离手指近、且不承担「整栏开关」的职责，两者各管一件事。 */
                 const next = !showVirtualKeyboard;
                 setShowVirtualKeyboard(next);
-                /* 开栏时顺手唤起输入法（用户此刻多半要打字）；
-                   关栏时一并归零，避免下次开栏残留「以为已经唤起」的错状态。 */
-                setImeOpen(next);
+                /* 顶栏按钮**只管功能键栏出不出现**，不碰系统输入法：
+                   开栏时只亮出快捷键盘栏，系统触摸键盘要等用户点
+                   快捷键栏最右边那颗 ⌨ 键才唤出（那颗键走 imeOpen）。
+                   关栏时连 imeOpen 一起归零，避免下次开栏残留「以为已经唤起」。 */
+                if (!next) setImeOpen(false);
               }}
             >
               <span className="lbl-full">
@@ -1274,6 +1278,31 @@ export default function App() {
                 <circle cx="10" cy="8.5" r="0.8" fill="currentColor" />
               </svg>
           </button>
+          {/* 全屏：等同于「锁定 Esc 后点击画面」的捕获效果 —— 进入指针捕获并全屏，
+              退出走单击鼠标中键（或 Esc，浏览器允许时）。 */}
+          <button
+            type="button"
+            className={`topbar-fullscreen ${mouseCaptured ? 'on' : ''}`}
+            title={mouseCaptured ? '退出全屏捕获' : '全屏捕获画面'}
+            aria-pressed={mouseCaptured}
+            onClick={() => canvasHandleRef.current?.capture()}
+          >
+            <span className="lbl-full">
+              <svg className="lbl-glyph" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M2.2 6V3.4c0-.6.5-1.1 1.1-1.1H6M10 2.3h2.7c.6 0 1.1.5 1.1 1.1V6M13.8 10v2.6c0 .6-.5 1.1-1.1 1.1H10M6 13.7H3.3c-.6 0-1.1-.5-1.1-1.1V10"
+                  fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"
+                />
+              </svg>
+              全屏
+            </span>
+            <svg className="lbl-icon topbar-glyph" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M2.2 6V3.4c0-.6.5-1.1 1.1-1.1H6M10 2.3h2.7c.6 0 1.1.5 1.1 1.1V6M13.8 10v2.6c0 .6-.5 1.1-1.1 1.1H10M6 13.7H3.3c-.6 0-1.1-.5-1.1-1.1V10"
+                fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"
+              />
+            </svg>
+          </button>
           <button
             type="button"
             className="topbar-about"
@@ -1308,6 +1337,7 @@ export default function App() {
       <main className="stage">
         <section id="screen-area" className="screen-area" ref={screenAreaRef}>
           <EmulatorCanvas
+            ref={canvasHandleRef}
             getFramebuffer={getFramebuffer}
             width={256}
             height={240}

@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -332,6 +333,70 @@ internal fun MachineTopBar(
         modifier = Modifier.fillMaxWidth(),
     ) {
     val compactBar = maxWidth < 400.dp
+    /* 顶栏按钮的「图标+文字」是否展开 —— **按实际放得下算**，不是写死宽度：
+       文字放得下就显示完整「图标+文字」，放不下才压缩掉文字只留图标。
+       照 Web 版 .lbl-full / .lbl-icon 的断点切换（app.css:876 / 955）的同一语义。
+
+       算法：量出三颗按钮在「图标+文字」形态下各自的实际宽度，加上其余固定元素
+       （左右 padding、Row 间距、logo、标题、灯珠、帧率读数、关于钮）的占位，
+       与顶栏可用宽度比较 —— 全放得下就展开，否则回退纯图标。 */
+    val textMeasurer = rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val chipTextWidth: (String) -> Dp = { label ->
+        val m = textMeasurer.measure(
+            text = label,
+            style = androidx.compose.ui.text.TextStyle(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.3.sp,
+                lineHeight = 14.sp,
+            ),
+            maxLines = 1,
+        )
+        with(density) { m.size.width.toDp() }
+    }
+    val chipLabelWidths = listOf(
+        chipTextWidth(if (keyboardOn) "收起键盘" else "键盘"),
+        chipTextWidth(if (padOn) "收起手柄" else "手柄"),
+        chipTextWidth(if (fullscreenOn) "退出全屏" else "全屏"),
+    )
+    /* 每颗按钮在展开态的宽度 = 图标 14dp + 间距 3dp + 文字宽 + 左右内边距 8dp*2。 */
+    val chipExpandedWidth = chipLabelWidths.fold(0.dp) { acc, w ->
+        acc + 14.dp + 3.dp + w + 16.dp
+    }
+    /* 其余元素的占位尽量按实测算，不写估算常数：
+       左右 padding 20dp、Row 间距 7dp × 7 个间隙、logo 18dp、标题用 textMeasurer 量
+       （点阵字体，实际宽度与字号相关，猜不准）、学习机徽标、灯珠 8dp、
+       帧率读数（SegDisplay 四位数 + 标签）、关于钮。 */
+    /* 8 位点阵字体：从 assets 加载 Web 版同款 Press Start 2P。
+       用 remember 缓存 —— Font 是重对象，每次重组重建会掉帧。
+       放在 Row 外面，是因为「量标题宽度」和「渲染标题」要用同一个 Font。 */
+    val brandFont: androidx.compose.ui.text.font.Font? = remember {
+        runCatching {
+            androidx.compose.ui.text.font.Font(
+                "fonts/press-start-2p.ttf",
+                context.assets,
+            )
+        }.getOrNull()
+    }
+    val titleWidth = with(density) {
+        textMeasurer.measure(
+            text = "Ember FC",
+            style = androidx.compose.ui.text.TextStyle(
+                fontFamily = brandFont?.let { androidx.compose.ui.text.font.FontFamily(it) },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Normal,
+                letterSpacing = 0.sp,
+            ),
+            maxLines = 1,
+        ).size.width.toDp()
+    }
+    /* Row 顶层元素最多 9 个（logo、标题、学习机徽标、灯珠、weight 项、
+       帧率读数、三颗功能钮、关于），水平间距 7dp，故最多 8 个间隙。 */
+    val othersWidth = 20.dp + 7.dp * 8 + 18.dp + titleWidth +
+        (if (learningMachine) 20.dp else 0.dp) + 8.dp +
+        (if (!compactBar && running) 62.dp else 0.dp) + 40.dp
+    val showChipLabel = maxWidth >= othersWidth + chipExpandedWidth
     Row(
         /* 照 Web 版 .topbar：四周留缝透出点阵背板、radius 8、双层外投影，
            让它「浮」在机箱上而不是贴在边缘。
@@ -359,18 +424,6 @@ internal fun MachineTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        /* 8 位点阵字体：从 assets 加载 Web 版同款 Press Start 2P。
-           用 remember 缓存 —— Font 是重对象，每次重组重建会掉帧。
-           字形与 Web 版完全一致（由 public/fonts 的 woff2 解出 TTF，不是另找替代）。 */
-        val brandFont: androidx.compose.ui.text.font.Font? = remember {
-            runCatching {
-                androidx.compose.ui.text.font.Font(
-                    "fonts/press-start-2p.ttf",
-                    context.assets,
-                )
-            }.getOrNull()
-        }
-
         /* ---- 状态指示：8px 灯珠 + 蚀刻灰文字 ----
          *
          * 照 Web 版 .status / .status::before 的四态映射（App.tsx:220 STATUS_TEXT）：
@@ -628,6 +681,7 @@ internal fun MachineTopBar(
                 active = keyboardOn,
                 onClick = onToggleKeyboard,
                 icon = TopBarIcon.Keyboard,
+                showLabel = showChipLabel,
             )
         }
         // 关于：最右侧固定入口。
@@ -637,6 +691,7 @@ internal fun MachineTopBar(
             active = padOn,
             onClick = onTogglePad,
             icon = TopBarIcon.Gamepad,
+            showLabel = showChipLabel,
         )
         /* 全屏：放在「关于」前面。 */
         TopBarChip(
@@ -644,6 +699,7 @@ internal fun MachineTopBar(
             active = fullscreenOn,
             onClick = onToggleFullscreen,
             icon = TopBarIcon.Fullscreen,
+            showLabel = showChipLabel,
         )
         /* 「关于」在 Web 版顶栏没有对应按钮（那边藏在底栏 info），
            所以不给它画图标，保持纯文字，免得凭空发明一个 Web 版不存在的图形。 */
@@ -748,6 +804,9 @@ internal fun TopBarChip(
     onClick: () -> Unit,
     icon: TopBarIcon? = null,
     secondary: Boolean = false,
+    /* 有图标时是否连文字一起显示。顶栏宽度够（横屏）就显示「图标+文字」，
+       挤不下就只留图标（照 Web 版 app.css 的 .lbl-full / .lbl-icon 断点切换）。 */
+    showLabel: Boolean = false,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var pressed by remember { mutableStateOf(false) }
@@ -830,7 +889,7 @@ internal fun TopBarChip(
              * 方形 32dp 同时解决了高度（比 23dp 还高，触控更准），
              * 去掉文字后横向也更省空间。 */
             .then(
-                if (icon != null) {
+                if (icon != null && !showLabel) {
                     Modifier.size(32.dp)
                 } else {
                     /* 给「关于」一个保底宽度（40dp ≈ 两个字「关于」+ 左右各 6dp 内边距），
@@ -843,13 +902,24 @@ internal fun TopBarChip(
         verticalAlignment = Alignment.CenterVertically,
         /* 有图标：方形按钮里只有一颗图标，居中即可，不需要间距。
            无图标（关于）：纯文字钮，保持原来的自然排布。 */
-        horizontalArrangement = if (icon != null) Arrangement.Center else Arrangement.spacedBy(2.dp),
+        horizontalArrangement = if (icon != null && !showLabel) Arrangement.Center else Arrangement.spacedBy(3.dp),
     ) {
         if (icon != null) {
             TopBarIconGlyph(
                 icon = icon,
                 tint = if (active) MachineSkin.Accent else MachineSkin.Etch,
             )
+            if (showLabel) {
+                Text(
+                    text = label,
+                    color = if (active) MachineSkin.Accent else MachineSkin.Etch,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.3.sp,
+                    lineHeight = 14.sp,
+                    maxLines = 1,
+                )
+            }
             /* 顶栏键盘和手柄只需要图标，不需要文字。
              * 这里**直接不渲染 Text**，而不是把它的 visibility/alpha 隐藏 ——
              * 隐藏仍会让它参与测量，32dp 方块里塞一个 11sp 的「收起」

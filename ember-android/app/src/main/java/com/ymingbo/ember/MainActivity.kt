@@ -1236,13 +1236,15 @@ private fun EmulatorScreen(
                         statusIsError = error.isNotEmpty(),
                         keyboardOn = keyboardOn,
                         onToggleKeyboard = {
-                            /* 顶栏总开关。打开时顺手把 IME 也唤出（Web 版虚拟键盘栏
-                               一挂载就聚焦唤出输入法）；关闭时 IME 一并收起，
-                               并把按住中的修饰键全部松开 —— 整排键都要消失了，
-                               Ctrl 若还停在按下态，后续按键会被当成组合键。 */
+                            /* 顶栏总开关**只管功能键栏出不出现**，不碰系统输入法：
+                               打开时只把快捷键盘栏亮出来；系统触摸键盘要等用户点
+                               快捷栏最右边那颗 ⌨ 键才唤出（那颗键走 imeOn）。
+                               关闭时连 imeOn 一起归零，并把按住中的修饰键全部松开
+                               —— 整排键都要消失了，Ctrl 若还停在按下态，
+                               后续按键会被当成组合键。 */
                             keyboardOn = !keyboardOn
-                            imeOn = keyboardOn
                             if (!keyboardOn) {
+                                imeOn = false
                                 heldModifiers.forEach { code -> controller.sendKey(code, false) }
                                 heldModifiers = emptySet()
                             }
