@@ -23,8 +23,7 @@ import androidx.compose.ui.unit.sp
 /**
  * 悬浮提示条 —— 照搬 Web 版 `App.tsx:1048` 的 `renderError` toast。
  *
- * 🔴 2026-12-19 先生指出「这种警告和提示信息根本不用管顶栏那个指示灯，
- * 你看看 web 版逻辑是什么，照搬」。查完 Web 版确实分成两条独立通道：
+ * 警告和提示信息不走顶栏指示灯 —— Web 版分成两条独立通道：
  *
  *   · **顶栏状态灯** 读核心状态机 `state.status`（App.tsx:908），
  *     `error` 态只在机器起不来时出现（useEmulator.ts:658/671/713）。
@@ -39,7 +38,7 @@ import androidx.compose.ui.unit.sp
  *   字号 12px、行高 1.45、投影 0 4px 16px rgba(0,0,0,.45)。
  *
  * 三档配色（`.toast-ok` / `-warn` / `-error`）也逐条照抄，
- * 因为先生明确要求「质感要跟 Web 版一致」。
+ * 质感与 Web 版一致。
  */
 
 /** 提示级别 —— 对应 Web 版 `.toast-ok` / `-warn` / `-error`。 */
@@ -78,15 +77,13 @@ internal fun ToastBar(
         modifier = modifier
             /* 悬浮在画面上方，不占布局位 —— 出现/消失都不会把下面的画面和面板顶来顶去
                （这是 Web 版那行注释的原意，App.tsx:1042）。 */
-            /* 🔴 2026-12-19 先生第二轮反馈「黄色悬浮提示改小一点，太大了」。
-               原来照 Web 版桌面尺寸：max 360dp + 8/10/12 内边距 + 12sp 字。
-               那是宽屏的数值，手机上一条提示几乎横跨半屏、高度也厚。
-               现在整体收紧约 27%：
-                 · 最大宽度 360 → 300dp（占屏宽不到 3/4）
-                 · 内边距 8/10/12 → 4/6/8dp
-                 · 圆角 6 → 5dp、投影 16 → 10dp（小体量不配大投影，否则发虚）
-                 · 字号 12 → 11sp、行高 16 → 13sp
-                 · × 号 16 → 13sp，视觉重心跟着降
+            /* 尺寸比 Web 版桌面数值整体收紧约 27%（Web 的数值是宽屏的，
+               手机上一条提示几乎横跨半屏、高度也厚）：
+                 · 最大宽度 300dp（占屏宽不到 3/4，Web 是 360dp）
+                 · 内边距 4/6/8dp（Web 是 8/10/12）
+                 · 圆角 5dp、投影 10dp（小体量不配大投影，否则发虚）
+                 · 字号 11sp、行高 13sp
+                 · × 号 13sp，视觉重心跟着降
                仍然保持单行（maxLines=1），所以缩小不会截掉更多内容。 */
             .widthIn(max = 300.dp)
             .shadow(10.dp, RoundedCornerShape(5.dp), clip = false)
@@ -102,12 +99,10 @@ internal fun ToastBar(
             color = textColor,
             fontSize = 11.sp,
             lineHeight = 13.sp,          // 单行不需要 1.45 的行距，13sp 更紧凑
-            /* 🔴 2026-12-19 先生要求「只显示一行，不能有两行」。
-               Web 版 CSS 写的是 -webkit-line-clamp: 2，但 Android 这边先生明确要一行，
-               所以 maxLines = 1，超出按省略号截断。
-               既然只显示一行，文案就必须短 —— 这也是为什么
-               存档/读档提示改回直接透出核心原文（Web 版就是这么做的），
-               而不是我之前自己扩写的那句长指引。 */
+            /* 只显示一行（Web 版 CSS 写的是 -webkit-line-clamp: 2，安卓这边只留一行）：
+               maxLines = 1，超出按省略号截断。
+               既然只显示一行，文案就必须短 —— 所以存档/读档提示直接透出核心原文
+               （Web 版就是这么做的），不自己扩写长指引。 */
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),

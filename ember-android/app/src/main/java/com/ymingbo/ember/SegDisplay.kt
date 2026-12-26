@@ -25,8 +25,8 @@ import androidx.compose.ui.unit.sp
  *   a 顶、b 右上、c 右下、d 底、e 左下、f 左上、g 中
  * 配色也一致：点亮 #FFB020，熄灭 #2B1D08。
  *
- * 顶栏帧率原来是一行普通文字「60 FPS」，与 Web 版数码管不一致 ——
- * 先生要求改成数码管字体，两端读数看起来才是一套东西。
+ * 顶栏帧率用数码管字体显示（与 Web 版一致，两端读数看起来是一套东西），
+ * 不用普通文字。
  */
 private val SEG_GEOMETRY = listOf(
     "a" to floatArrayOf(3f, 2f, 14f, 3f),

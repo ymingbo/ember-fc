@@ -29,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -50,6 +51,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -66,6 +69,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -83,33 +87,23 @@ import androidx.compose.ui.draw.drawWithCache
 /**
  * App 版本号（关于弹窗显示用）。
  *
- * 🔴 2026-12-22 修「关于弹窗里版本号还是 1.5.0」。
- *
- * 原来这里是手抄的常量 `const val APP_VERSION = "1.5.0"`，发布时只改了
- * `app/build.gradle` 的 versionName，忘了改这里 → 弹窗显示的版本号长期落后。
- *
- * 现在改成读 BuildConfig.APP_VERSION（由 app/build.gradle 的 buildConfigField
- * 注入），版本号**只有 gradle 一处真源**，不会再漏改。
+ * 读 BuildConfig.APP_VERSION（由 app/build.gradle 的 buildConfigField 注入），
+ * 版本号**只有 gradle 一处真源** —— 不能手抄常量，否则发布时容易漏改。
  */
 /**
  * 关于弹窗显示的版本串。
  *
- * 🔴 2026-12-22 先生：「以后测试版都要把版本号打在关于里面，正式版同样，
- * 打正式版版本号」「就采用之前发的打包文件名的规范，测试版本号跟在正式版本号后面」。
- *
- * 打包文件名规范（package-apk.py 头注释）：
+ * 测试版把版本号打在关于框里，测试号跟在正式版本号后面，与打包文件名规范
+ * （package-apk.py 头注释）一致：
  *   正式包  EmberFC-android-v{versionName}.apk
  *   测试包  EmberFC-android-v{versionName}-test-v{versionCode}.apk
  * 所以关于框里：
  *   正式版 → 1.5.1
  *   测试版 → 1.5.1-test-v131
  *
- * 🔴 2026-12-23 修「正式包关于框还带 -test-v 后缀」：
- * 原来按 BuildConfig.BUILD_TYPE == "debug" 判测试版，但**发布的 APK 本身就是
- * debug 变体**（debug 变体保留了 -g 调试符号，C++ 也按 -O3 编），于是正式包
- * 关于框显示成了 1.5.2-test-v157。
- * 改成用构建时注入的正式发布标志 BUILD_RELEASE（EMBER_RELEASE=1，与 Web 版
- * `__EMBER_RELEASE__` 同一口径）：正式构建只看正式版本号（1.5.2）。
+ * 判测试版要用构建时注入的正式发布标志 BUILD_RELEASE（EMBER_RELEASE=1，与 Web 版
+ * `__EMBER_RELEASE__` 同一口径），**不能用 BUILD_TYPE == "debug"**：发布的 APK
+ * 本身就是 debug 变体（保留 -g 调试符号、C++ 按 -O3 编）。
  */
 val APP_VERSION: String =
     if (BuildConfig.BUILD_RELEASE == "1") {
@@ -150,9 +144,9 @@ class MainActivity : ComponentActivity() {
     private var keyboardInputFocused = false
 
     /**
-     * 系统输入法此刻**真实**是否可见（2026-12-22 修「IME 键要点两次」）。
+     * 系统输入法此刻**真实**是否可见。
      *
-     * 右端那颗键此前只盲翻 imeOn 布尔量。用户按返回键收起键盘后 imeOn 仍是 true，
+     * 右端那颗键不能只盲翻 imeOn 布尔量：用户按返回键收起键盘后 imeOn 仍是 true，
      * 第一下被当作「收起」（无效），第二下才真呼出 → 要点两次。
      *
      * 用 core 的 ViewCompat 监听 decorView 的 insets 分发读 ime 可见性 ——
@@ -191,29 +185,101 @@ class MainActivity : ComponentActivity() {
      * Compose 的 onPreviewKeyEvent 只在焦点链上有焦点时触发，隐藏输入框未必拿得到
      * 焦点，键盘会完全失效——所以用 Activity 的 dispatchKeyEvent 兜住所有按键。
      */
+    /** 全屏状态（Compose 层同步过来）：BACK/Esc 在全屏时要拦下来，不能退出应用。 */
+    @Volatile
+    private var fullscreenActive = false
+
+    fun setFullscreenActive(active: Boolean) {
+        fullscreenActive = active
+        registerBackInvoked(active)
+    }
+
+    /**
+     * API 33+ 预测性返回：注册 OnBackInvokedCallback 后 back 由这里接管。
+     * 全屏时一律退出全屏（不 finish Activity）。
+     * 没注册时系统会直接 finish Activity —— 而实体键盘 Esc 被系统当
+     * 「Go Back」热键处理时走的就是 back 流程，所以必须兜住这一层。
+     */
+    private var backCallback: Any? = null
+
+    private fun registerBackInvoked(enable: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        runCatching {
+            val dispatcher = onBackInvokedDispatcher
+            if (enable) {
+                if (backCallback != null) return
+                val cb = android.window.OnBackInvokedCallback {
+                    onLongPressEscape?.invoke()
+                }
+                dispatcher.registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb
+                )
+                backCallback = cb
+            } else {
+                val cb = backCallback as? android.window.OnBackInvokedCallback ?: return
+                dispatcher.unregisterOnBackInvokedCallback(cb)
+                backCallback = null
+            }
+        }
+    }
+
+    /** 长按 Esc（全屏下）要退出全屏 —— Compose 侧注入回调。 */
+    var onLongPressEscape: (() -> Unit)? = null
+
+    /** Esc 按下时刻（长按计时用）；0 = 没有按住。 */
+    private var escapeDownAt = 0L
+    /** Esc 长按阈值（毫秒）。 */
+    private val escapeLongPressMs = 600L
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val emu = controller
+        /* 全屏时的 BACK：直接退出全屏，不再交给系统。
+           实体键盘的 Esc 在 Android 上被系统改写成 KEYCODE_BACK 之后才送进来
+           （日志实测：kc=4，且一次按键就成对给出 press+release，间隔 1ms），
+           所以这里统一按「退出全屏」处理 —— 不 super 就不会走 back 流程
+           finish Activity，也就不可能退回桌面。
+           系统返回键/导航栏返回同样落在这里，全屏下也是退出全屏。 */
+        if (fullscreenActive && event.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+            if (event.action == android.view.KeyEvent.ACTION_UP) {
+                runCatching { onLongPressEscape?.invoke() }
+            }
+            return true
+        }
+        if (fullscreenActive && event.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) {
+            /* 正常 Esc：长按退出全屏；短按照常送给核心（模拟器响应）。
+               长按松开时退出全屏，不把这次 Escape 送给核心。 */
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) escapeDownAt = android.os.SystemClock.uptimeMillis()
+                return true
+            }
+            if (event.action == android.view.KeyEvent.ACTION_UP) {
+                val held = android.os.SystemClock.uptimeMillis() - escapeDownAt
+                escapeDownAt = 0L
+                if (held >= escapeLongPressMs) {
+                    runCatching { onLongPressEscape?.invoke() }
+                } else if (emu.handle != 0L) {
+                    emu.sendKey("Escape", true)
+                    emu.simHandler.postDelayed({ emu.sendKey("Escape", false) }, 120)
+                }
+                return true
+            }
+            return true
+        }
         if (emu.handle != 0L) {
-            // 🔴 2026-12-18 关键修正：**键盘打开时必须把按键全部放行给输入法**。
+            // **键盘打开时必须把按键全部放行给输入法**：Activity 层先于输入法拿到事件，
+            // 若无条件把能映射的按键吞掉（return true），输入法永远收不到按键 →
+            // 拼不出字 → onValueChange 永远不触发。
             //
-            // 之前这里无条件把能映射的按键吞掉（return true），Activity 层先于输入法
-            // 拿到事件，输入法永远收不到按键 → 拼不出字 → onValueChange 永远不触发。
-            // 这正是「键盘始终无效」的第二个真因：不是没接住，是根本没让输入法开始工作。
-            //
-            // 现在的分工：
+            // 分工：
             //   · 键盘打开（输入框获得焦点）：一律 super，交给输入法组合出文字，
             //     再由 BasicTextField 的 onValueChange 逐字符转发给核心。
             //   · 键盘关闭：活动窗口里没有输入框在处理输入，这里直接映射发送——
             //     支持蓝牙键盘 / 车机按键，也不受输入法影响。
             if (keyboardInputFocused) {
-                // 🔴 2026-12-22 修「软键盘的回退删除键始终无效」。
-                //
-                // 原因：键盘打开时按键全部放行给输入法，输入法提交的是**文本变化**，
-                // 不是 KeyEvent。删除键属于「输入层」而不是「按键层」——输入法把字符
-                // 从输入框里删掉，核心那边一个按键都收不到，所以退格永远无效。
-                //
-                // 这里把删除键单独拦下来转给核心（core 认 "Backspace"，
-                // 键位表里 Backspace 在 (1,6)、Delete 在 (5,5)），其余按键仍照旧放行给输入法。
+                // 删除键必须单独拦下来转给核心：键盘打开时按键全部放行给输入法，
+                // 输入法提交的是**文本变化**而不是 KeyEvent，核心一个按键都收不到 →
+                // 退格永远无效。core 认 "Backspace"（键位表在 (1,6)）、"Delete" 在 (5,5)，
+                // 其余按键仍照旧放行给输入法。
                 if (event.action == android.view.KeyEvent.ACTION_DOWN &&
                     (event.keyCode == android.view.KeyEvent.KEYCODE_DEL ||
                      event.keyCode == android.view.KeyEvent.KEYCODE_FORWARD_DEL)
@@ -258,76 +324,38 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         controller = EmulatorController(this)
-        Diag.init(this)
-        /* 把日志路径交给原生层：C++ 崩溃由原生信号处理器直接写这个文件，
-           Java 层的 handler 抓不到 SIGSEGV。两者写同一个文件，方便一次看全。 */
-        runCatching {
-            EmberNative.nativeSetCrashLog(java.io.File(filesDir, "ember-diag.log").absolutePath)
-        }
-        /* 🔴 2026-12-19 装崩溃捕获。
-         *
-         * 起因：先生报「步步高调用游戏软件、游戏中断开手柄会闪退」。
-         * 之前全工程**没有** setDefaultUncaughtExceptionHandler，
-         * 闪退之后什么都留不下，Diag 里的日志又走异步队列、
-         * 进程被系统杀掉时来不及刷盘 —— 只能靠猜原因，这不符合「数据严谨」。
-         *
-         * 这里接管两层：
-         *   ① Java/Kotlin 未捕获异常 → 同步保存堆栈
-         *   ② Native（C++）崩溃 → JNI 的 ember_jni.cpp 里用 __android_log + 文件双写，
-         *      这里顺带把线程名和机型/端口等上下文一起记下来
-         *
-         * 记完**必须交回系统默认处理器**：不交回会把 ANR 机制一起吞掉，
-         * 系统会认为应用一直没死、后续行为不可预期。所以末尾原样转发。
-         */
-        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, err ->
-            runCatching {
-                val sw = java.io.StringWriter()
-                err.printStackTrace(java.io.PrintWriter(sw))
-                Diag.crash(
-                    "java",
-                    "thread=${thread.name} rom=${runCatching { controller.currentRomName }.getOrDefault("?")}\n${sw}",
-                )
-            }
-            prevHandler?.uncaughtException(thread, err)
-        }
         // 外设机械音效（软驱/打印机/磁带/马达）：素材与 Web 版同一份 mechanical.wav。
         // 挂在控制器上，这样面板关着时软驱转动、打印机打印照样有声音。
         controller.sfx = PeripheralSound.get(this)
         // 界面音效（按钮/开关/档位）：启动时先建好并预加载音效。
         // SoundPool.load 是异步的，等到第一次点击才建会来不及（第一次点击没声）。
         UiSfx.get(this)
-        // 🔴 2026-12-18 先生要求：**启动默认不开机，选机型后才自动开机**。
-        // 原来这里直接 loadMachine 把裕兴 V9.2 连同系统盘一起上电，
-        // 于是开机就进学习机桌面，想玩卡带还得先换机型 —— 而且启动瞬间
-        // 同时做「载 ROM + 上电 + 跑首帧 + 建音频」四件事，声音起播明显滞后。
-        // 现在交给 MachinePicker：选中机型 → entry.loadInto() 内部完成
-        // 载 ROM + nativePowerOn + 首帧，音频随之上电后创建。
+        // 应用内诊断日志：真机上不便接 adb 时，可在「关于」里一键复制 / 保存成 .log。
+        if (BuildConfig.DIAGNOSTICS) DiagLog.init(this)
+        // 启动默认不开机，选机型后才自动开机：交给 MachinePicker ——
+        // 选中机型 → entry.loadInto() 内部完成载 ROM + nativePowerOn + 首帧，
+        // 音频随之上电后创建。启动瞬间不一口气做「载 ROM + 上电 + 跑首帧 + 建音频」四件事。
         controller.start()
         // 串口桥（阶段 5）：状态文字由界面轮询 modem.statusText，不走跨线程回调。
         controller.initModem { _, _ -> }
         // 触控与外设面板都会抢焦点：焦点一旦被按钮拿走，键盘事件就送不进核心。
         // 这里让窗口默认不可聚焦（按钮用 focusable=false 保持不抢焦点）。
         //
-        // 🔴 2026-12-19 先生要求：「呼出手机键盘会把画面往上顶、遮住顶栏，
-        // 应该保持画面不动，呼出的键盘直接覆盖就可以了」。
+        // 呼出手机键盘时画面保持不动，键盘直接覆盖在上面。
         //
-        // 原来写的是 SOFT_INPUT_ADJUST_RESIZE（这也是不指定时的默认值）：
-        // 输入法一弹出，系统把窗口可用高度**收缩掉键盘那一段**，
-        // Compose 拿到的 constraints 变矮，整条 Column（顶栏/画面/功能键栏/面板）
-        // 一起被压 —— 顶栏被推出可见区，画面也被挤扁，
-        // 模拟画面的比例和面板的按键位置全跟着跳一下。
-        // 宽屏手机上尤其明显，因为键盘只占一部分宽度、却要整窗让位。
+        // 不用 SOFT_INPUT_ADJUST_RESIZE（不指定时的默认值）：输入法一弹出，系统把
+        // 窗口可用高度**收缩掉键盘那一段**，Compose 拿到的 constraints 变矮，
+        // 顶栏/画面/功能键栏/面板一起被压 —— 顶栏被推出可见区、画面被挤扁，
+        // 画面比例和面板按键位置全跟着跳一下。宽屏手机上尤其明显。
         //
-        // 改成 SOFT_INPUT_ADJUST_NOTHING：
+        // 用 SOFT_INPUT_ADJUST_NOTHING：
         //   · 窗口高度**完全不变**，顶栏、画面、面板原地不动
         //   · 输入法以 Overlay 方式画在最上层，直接盖住它下面那块
         //   · 模拟器画面本来就是 SurfaceView 独占输出 + Compose 面板叠加，
         //     根本不需要「看见输入框」—— 输入框是 1dp 全透明的，
         //     键盘盖住画面完全不影响使用
         //
-        // 为什么不用 ADJUST_PAN：它会把整个窗口往上平移来给出键盘位置，
-        // 顶栏同样会跑出屏幕，只是方向不同 —— 先生要的是「不动」。
+        // 不用 ADJUST_PAN：它会把整个窗口往上平移来给出键盘位置，顶栏同样会跑出屏幕。
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         // imeVisible 的真实值来源：直接监听 decorView 的 WindowInsets。
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
@@ -357,11 +385,9 @@ class MainActivity : ComponentActivity() {
     /**
      * 熄屏 / 切后台：暂停音频输出。
      *
-     * 🔴 2026-12-18 修「息屏后再亮屏没声音」。
-     * 原来 Activity 里只有 onDestroy，完全没有生命周期处理 ——
      * 系统暂停 AudioTrack 之后没有任何地方叫醒它，亮屏后画面照常跑但声音永久消失，
      * 复位也救不回来（复位只重启核心，不重建音频通路）。
-     * 现在成对处理：onPause 暂停、onResume 恢复（必要时重建底层流）。
+     * 所以成对处理：onPause 暂停、onResume 恢复（必要时重建底层流）。
      */
     override fun onPause() {
         super.onPause()
@@ -442,12 +468,12 @@ private fun EmulatorScreen(
        imeOn 已经是 true 时再赋 true 不算状态变化，效果不会重跑（键盘已被
        系统收起过就会卡在这个状态）。 */
     var imeTick by remember { mutableIntStateOf(0) }
-    // 关于弹窗开关（先生 2026-12-18：顶栏右边要显示关于）。
+    // 关于弹窗开关（顶栏右边有「关于」入口）。
     var showAbout by remember { mutableStateOf(false) }
     /* 关于弹窗打开时，模拟器画面「冻结并模糊」用的截图。
        (为什么不是 Modifier.blur)：画面是 EmulatorSurfaceView —— SurfaceView 的
        Surface 由独立合成层输出，Compose 的 Modifier.blur 画不到它上面
-       （2026-12-22 先生反馈「只有画面之外的地方模糊了，画面本身没模糊」就是这个原因）。
+       （只有画面之外的地方会模糊）。
        做法：showAbout 变真时用 PixelCopy 拍下当前一帧 → 把这张位图贴在画面位置上
        加 blur → 视觉上就是「画面被冻住并糊了」。 */
     var aboutShot by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
@@ -455,7 +481,7 @@ private fun EmulatorScreen(
        由顶栏「手柄」按钮切换。收起时必须把按键全松掉，否则隐藏那一刻
        正被按住的方向会一直生效。 */
     var padOn by remember { mutableStateOf(false) }
-    /* 全屏开关（先生 2026-12-21 要求补回）。由顶栏按钮切换，
+    /* 全屏开关。由顶栏按钮切换，
        LaunchedEffect 把状态送到 Activity 的 setImmersiveFullscreen，
        避免在 Composable 里直接持有 Activity 引用去调。 */
     var fullscreenOn by remember { mutableStateOf(false) }
@@ -467,6 +493,7 @@ private fun EmulatorScreen(
     }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     // LaunchedEffect 里不能调 @Composable，先在这里取好 Compose 根 View。
     val composeView = LocalView.current
 
@@ -606,13 +633,10 @@ private fun EmulatorScreen(
     var peripheralRevision by remember { mutableLongStateOf(controller.machineRevision) }
     var romName by remember { mutableStateOf("") }
     var romFromLocal by remember { mutableStateOf(false) }
-    /* 🔴 2026-12-19 合并轮询（先生要求「重复的、浪费的、能合并的都清掉」）。
-     *
-     * 原来是两个各自独立的 while(true) 循环（ROM 名 300ms、核心错误 200ms）。
-     * 两者读的都是控制器里的几个字段、频率也同量级，拆成两个协程没有意义 ——
-     * 每多一个协程就多一份调度开销，而且 Compose 侧每个 State 写入都要过一次快照系统。
-     *
-     * 合并且加「值变才写」保护：State 赋相同值时虽不必然重组，
+    /* 合并轮询：ROM 名与核心错误读的都是控制器里同量级的几个字段，
+     * 拆成两个 300ms/200ms 协程没有意义 —— 多一个协程就多一份调度开销，
+     * 而且 Compose 侧每个 State 写入都要过一次快照系统。
+     * 合并且加「值变才写」保护：给 State 赋相同值虽不必然重组，
      * 但仍会走一遍快照写入 + 读取失效检查，白白消耗。
      */
     LaunchedEffect(controller) {
@@ -630,7 +654,7 @@ private fun EmulatorScreen(
             delay(300L)
         }
     }
-    /* ���️ 2026-12-19 按 Web 版拆成两个开关（先生指出功能键栏右端按钮逻辑错了）。
+    /* 按 Web 版拆成两个开关。
      *
      * Web 版是**两层**开关，职责完全不同：
      *   showVirtualKeyboard  —— 顶栏 ⌨ 控制。决定「虚拟键盘栏」整块是否存在，
@@ -640,13 +664,11 @@ private fun EmulatorScreen(
      *                           （App.tsx:1535 `setImeOpen((v) => !v)`）。
      *                           只切换系统输入法本身，功能键栏**留着不动**。
      *
-     * 安卓这边之前只有 keyboardOn 一个开关，两件事混在一起：
-     * 右端按钮走 onHideKeyboard → keyboardOn = false，
-     * 既收起系统键盘、又把整排功能键栏一起干掉，
-     * 于是「Esc/Tab/Ctrl 这排没了」，跟顶栏那个开关变成同一件事 ——
-     * 正是先生说的「不应该跟顶栏键盘按钮一样」。
+     * 安卓这边不能只有 keyboardOn 一个开关：右端按钮若走 onHideKeyboard →
+     * keyboardOn = false，既收起系统键盘、又把整排功能键栏一起干掉，
+     * 就跟顶栏那个开关变成同一件事了。
      *
-     * 现在：
+     * 两个开关：
      *   keyboardOn —— 总开关（顶栏）。控制功能键栏是否出现。
      *   imeOn      —— 系统输入法开关（功能键栏右端）。只控制 IME 显隐。
      *
@@ -664,38 +686,56 @@ private fun EmulatorScreen(
             runCatching { focusRequester.requestFocus() }
             delay(60L)
             /* ⚠️ 不要换成 withFrameNanos 等帧：窗口画面静止时没有新帧要绘制，
-               这个挂起永远不返回，后面的 show 就不会执行（v147 踩过）。
-               也不要依赖 WindowInsets.isImeVisible：本窗口 adjustNothing 读不到（v148 踩过）。 */
+               这个挂起永远不返回，后面的 show 就不会执行。
+               也不要依赖 WindowInsets.isImeVisible：本窗口 adjustNothing 读不到。 */
             showIme(keyboard, romContext, composeView)
             delay(200L)
             if (keyboardOn && imeOn) showIme(keyboard, romContext, composeView)
         } else {
-            /* 只收 IME，不动布局。
-               🔴 注意这里**不能**清 onInputFocusChanged(false) ——
-               那会让 Activity 的 dispatchKeyEvent 立刻放行按键给输入法，
-               而输入法此时正要收起。Web 版收起 IME 后按键栏仍在，
-               蓝牙/车机键盘照样要能送进核心，所以焦点标志留给
-               BasicTextField 的 onFocusChanged 自己报。 */
             keyboard?.hide()
+            /* 总开关关掉（或 imeOn 关）时，隐藏输入框**必须失去焦点** ——
+               等价 Web 版 VirtualKeyboard 里 enabled=false 的 `el.blur()`。
+               不清焦点的话：输入框仍以输入法焦点视图的身份挂在那里，
+               实体键盘按键一进 dispatchKeyEvent 就被当成「输入法焦点」放行给系统，
+               系统随即弹出虚拟键盘 —— 也就是「触摸+实体键鼠并存、顶栏键盘钮关着，
+               用实体键盘打字却弹出虚拟键盘」的根因。
+               焦点走了之后 onFocusChanged 会回报告 keyboardInputFocused=false，
+               实体键盘按键改走直接映射发送这条路径（蓝牙/车机键盘照常可用）。 */
+            if (!keyboardOn || !imeOn) runCatching { focusManager.clearFocus() }
         }
     }
 
         // 存档/读档、画面色彩与外设面板的状态（顶栏、画面区与面板共用）。
         var surfaceView by remember { mutableStateOf<EmulatorSurfaceView?>(null) }
+
+        /* ---- 全屏：隐藏系统栏 + 进入指针捕获 ----
+           捕获照 Web 版口径：全屏即捕获（系统光标消失、只收相对位移），
+           退出方式两种 —— 长按 Esc（不返回桌面）或单击鼠标中键。
+           Activity 的 dispatchKeyEvent 负责在全屏时吃掉 BACK/Esc，不让系统退出应用。 */
+        val activity = romContext as? MainActivity ?: composeView.context as? MainActivity
+        LaunchedEffect(fullscreenOn) {
+            activity?.setImmersiveFullscreen(fullscreenOn)
+            activity?.setFullscreenActive(fullscreenOn)
+            /* 捕获的请求/释放放在 AndroidView 的 update 里做：
+               进出全屏时 AndroidView 会重建，这里拿到的 surfaceView 是旧实例。 */
+        }
+        /* 长按 Esc 退出全屏（Activity 层计时后回调到这里）。 */
+        DisposableEffect(activity) {
+            activity?.onLongPressEscape = { fullscreenOn = false }
+            onDispose { activity?.onLongPressEscape = null }
+        }
         /* 关于弹窗打开时抓一帧画面做模糊背景（依赖 surfaceView 已声明，所以放这里）。
          *
-         * 🔴 必须在 IO 线程调 captureSurfaceBitmap —— 它内部 latch.await(500ms) 阻塞
+         * 必须在 IO 线程调 captureSurfaceBitmap —— 它内部 latch.await(500ms) 阻塞
          * 等 PixelCopy 回调，而回调 post 到**主线程** Handler。
          * LaunchedEffect 默认跑在主线程：若在那里阻塞，主线程被占住 → 回调排不进来
-         * → 必然超时 → aboutShot 永远为 null。上一版「模糊反而退步」就是这样来的
-         * （截图一直拿不到，又删掉了原来的 Modifier.blur）。 */
+         * → 必然超时 → aboutShot 永远为 null。 */
         LaunchedEffect(showAbout) {
             if (!showAbout) {
                 aboutShot = null
                 return@LaunchedEffect
             }
-            /* 关于框打开期间**持续刷新**模糊底图 —— 先生 2026-12-22 要求：
-               「背景模糊了，但画面还要继续动」，只拍一帧是定帧，不行。
+            /* 关于框打开期间**持续刷新**模糊底图 —— 画面还要继续动，只拍一帧是定帧。
                每 ~33ms 重抓一帧（30fps），复用同一块 Bitmap；每次 asImageBitmap()
                产新 wrapper 赋给 aboutShot → Compose 重绘 Image(blur 12dp) → 画面在动。 */
             withContext(Dispatchers.IO) {
@@ -722,7 +762,7 @@ private fun EmulatorScreen(
         var stateNote by remember { mutableStateOf("") }
         /* toast 文案与显隐：stateNote 变化 → 显示 5 秒 → 自动隐藏（照 Web 版 5000ms）。 */
         var toastMsg by remember { mutableStateOf("") }
-        /* toast 的定位锚点（2026-12-19 先生要求放到面板标签栏下面）：
+        /* toast 的定位锚点（贴在面板标签栏下面）：
            · panelTopY —— 控制面板整体顶部在根坐标系里的 y（px）
            · tabBarH   —— 面板一级标签栏自身高度（px），由 ControlPanelHost 上报
            两者相加 = 标签栏下沿，toast 就贴在这条线上。 */
@@ -735,16 +775,14 @@ private fun EmulatorScreen(
             delay(5000L)
             toastMsg = ""
         }
-        /* 🔴 2026-12-19 先生要求「打开 app 默认选中机型板块，不要什么都不选」。
-         *
-         * 原来默认停在 render（渲染），而机型/卡带那条是空的「请选择机型或卡带」，
-         * 一进 app 机器是空的、面板却停在色彩设置上，等于「什么都没选」。
+        /* 打开 app 默认选中机型板块：默认停在 render 的话，一进 app 机器是空的
+         * （机型/卡带那条显示「请选择机型或卡带」）而面板却停在色彩设置上。
          * 机型是所有操作的前提 —— 没装卡什么都跑不了，所以默认停在机型。 */
         var peripheralTab by remember { mutableStateOf("machine") }
         // 扫描线开关（渲染面板）。
         var scanlines by remember { mutableStateOf(false) }
         // 3D 电视模式（渲染面板）。true = GLES2 完整 pass 链渲染，
-        // false = 原来的 2D 平面贴图。默认关，先生要对比着看两边是否一致。
+        // false = 2D 平面贴图。默认关。
         var use3d by remember { mutableStateOf(false) }
         // 功能键栏的修饰键按住状态（Ctrl / Alt 是开关式，不是瞬时按键）。
         var heldModifiers by remember { mutableStateOf(setOf<String>()) }
@@ -754,7 +792,7 @@ private fun EmulatorScreen(
        Compose 观察不到）。 */
     var runningUi by remember { mutableStateOf(controller.isRunning) }
     var pausedUi by remember { mutableStateOf(controller.isPaused) }
-    /* 🔴 2026-12-19：学习机标志（顶栏「学习机」徽标）。
+    /* 学习机标志（顶栏「学习机」徽标）。
        依据是核心 `keyboardIsMachineInput()`（见 controller.isLearningMachine 注释），
        换 ROM 后必须重新问，所以跟灯色一起走同一处轮询同步成 State。 */
     var learnUi by remember { mutableStateOf(controller.isLearningMachine) }
@@ -782,10 +820,8 @@ private fun EmulatorScreen(
         // Modem 面板状态：轮询协议桥（状态文字 + 指示灯信号 + 电源）。
         // 100ms 一次即可 —— 指示灯是「刚发过/刚收过」的短时点亮，太快没必要。
         var modemUi by remember { mutableStateOf(ModemUiState()) }
-        /* 🔴 2026-12-19 性能修复（先生报「运行吃力」，要求清掉浪费）。
-         *
-         * 这里原来每 100ms（每秒 10 次）无条件 modemUi = modemUi.copy(...)，
-         * 而且每次都新建一个 `{ on -> controller.modem?.power(on) }` lambda。
+        /* 每 100ms（每秒 10 次）无条件 modemUi = modemUi.copy(...) 且每次新建
+         * `{ on -> controller.modem?.power(on) }` lambda 是浪费。
          *
          * 危害是双重的：
          *   ① ModemUiState 的 onTogglePower 是函数字段，新 lambda 与旧 lambda
@@ -827,11 +863,10 @@ private fun EmulatorScreen(
         LaunchedEffect(controller, surfaceView, use3d) {
             while (true) {
                 val on = controller.isPoweredOn
-                /* 🔴 2026-12-19：所有 State 写入都加「值变才写」。
-                 * 这几个都是低频变化的状态（通电/运行/暂停/载入），
-                 * 但循环是 100ms 一轮 —— 原来每轮无条件赋值，
-                 * Compose 每次都要走一遍快照写入 + 依赖失效检查，
-                 * 这是白烧的 CPU（每秒 10 轮 × 5 个 State）。 */
+                /* 所有 State 写入都加「值变才写」：这几个都是低频变化的状态
+                 * （通电/运行/暂停/载入），但循环是 100ms 一轮 —— 每轮无条件赋值
+                 * 会让 Compose 每次走一遍快照写入 + 依赖失效检查，白烧 CPU
+                 * （每秒 10 轮 × 5 个 State）。 */
                 if (poweredUi != on) poweredUi = on
                 /* 顶栏灯色同步（同一处轮询，不额外起协程）：
                    在跑 → 绿；已载入未通电 → 琥珀就绪；
@@ -858,7 +893,7 @@ private fun EmulatorScreen(
                        2D：画面铺满（Web 版 2D 的 screenRect 就是 {0,0,1,1}）。 */
                     /* 只存**归一化**矩形（0~1）和 Surface 像素尺寸，不在这里换算成
                        容器 dp —— 容器的真实尺寸只有 Compose 测量后才知道，
-                       提前换算等于拿旧值算新布局，必偏（这就是上一版「偏右下」的根因）。 */
+                       提前换算等于拿旧值算新布局，必偏。 */
                     val wPx = px?.get(0) ?: 0
                     val hPx = px?.get(1) ?: 0
                     if (wPx > 0 && hPx > 0 && (surfaceSize.width != wPx || surfaceSize.height != hPx)) {
@@ -876,11 +911,10 @@ private fun EmulatorScreen(
         /**
          * 整体布局：顶栏 / 画面 / 功能键栏 / 底栏，纵向四段。
          *
-         * 先生 2026-12-18 反馈「选择栏目应该在下面，模拟器画面在上面，添加顶栏」，
          * 参照 Web 版移动端（.topbar + .stage + .bottom-stack + .bottombar）：
          *   · 顶栏常驻，只放品牌/状态/帧率/键盘开关，信息最少化
-         *   · 画面用 weight(1f) 吃掉所有剩余高度 —— 之前诊断文字和提示挂在顶部
-         *     逐行往下推，把画面挤成一条，这是「排版混乱」的主要原因
+         *   · 画面用 weight(1f) 吃掉所有剩余高度 —— 诊断文字和提示若挂在顶部
+         *     逐行往下推，会把画面挤成一条
          *   · 功能键栏只在键盘打开时出现（Esc/Tab/Ctrl 输入法根本不发）
          *   · 底栏常驻一排栏目入口，所有面板从这里弹出
          */
@@ -889,7 +923,7 @@ private fun EmulatorScreen(
              radial-gradient(#1b2127 1.1px, transparent 1.2px)  ← 小孔点阵
              linear-gradient(145deg, #343c44 0%, #2e353d 44%, #292f38 100%)
              background-size: 5px 5px
-           先生要求「整个软件底图是很多小孔的背板」，这里照搬：
+           整个软件底图是很多小孔的背板，这里照搬：
            底色 #2e343c 打底、上面画 5dp 网格的小孔，再叠 145deg 斜向渐变。
            点阵用 drawBehind 逐点画 —— 5dp 格子在 1080p 屏约 13px，
            一屏约 100×200 = 2 万个小孔，Canvas 一次 drawCircle 循环代价可接受，
@@ -933,9 +967,7 @@ private fun EmulatorScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                /* 🔴 2026-12-22 先生：「背景有模糊，但只是画面之外的地方模糊了，
-                   画面本身没有模糊效果」。
-                   —— SurfaceView 的 Surface 是独立合成层，Modifier.blur 画不到它上面。
+                /* —— SurfaceView 的 Surface 是独立合成层，Modifier.blur 画不到它上面。
                    做法：showAbout 时贴一张 PixelCopy 截图（aboutShot）并加 blur，
                    视觉上等价于「画面被冻住并糊了」。
                    放在 AndroidView 之后 = 在画面之上，但只盖画面区域（fillMaxSize
@@ -957,21 +989,19 @@ private fun EmulatorScreen(
                  * 3D 电视的外框画在外壳网格上，盖满会把外框糊黑，
                  * 而关机后外框必须一直看得见（外壳走环境光）。
                  *
-                 * 🔴 2026-12-19 修两个问题（先生反馈「偏右下」+「影响电视机大小」）：
-                 *
-                 *  1) **影响电视机大小** —— 上一版把 BoxWithConstraints 直接放进画面 Box，
-                 *     还给了固定 size(dp)。Compose 的 Box 按「最大子项」测尺寸，
-                 *     这个子项一旦算出比容器大/小，外面 aspectRatio 的约束就被顶歪，
-                 *     电视机整体被缩放。根因是「提示层参与了布局测量」。
-                 *     现在：外层 Box 用 matchParentSize()（尺寸恒等于容器，不外扩），
-                 *     内层内容用 graphicsLayer 的 translationX/Y 定位 —— 
+                 * 两个约束：
+                 *  1) **不能影响电视机大小** —— BoxWithConstraints 若直接放进画面 Box
+                 *     并给固定 size(dp)，Compose 的 Box 会按「最大子项」测尺寸，
+                 *     外面 aspectRatio 的约束就被顶歪，电视机整体被缩放。
+                 *     外层 Box 用 matchParentSize()（尺寸恒等于容器，不外扩），
+                 *     内层内容用 graphicsLayer 的 translationX/Y 定位 ——
                  *     graphicsLayer 只在绘制阶段平移，**完全不参与测量**，撑不动容器。
                  *
-                 *  2) **偏右下** —— 上一版拿 surfaceSize（上一轮轮询的旧值）去换算 dp，
+                 *  2) **不能偏右下** —— 拿 surfaceSize（上一轮轮询的旧值）去换算 dp
                  *     再和这一帧的 constraints 混算，单位与时序两重错位。
-                 *     现在 screenBox 只存归一化矩形（0~1），换算只用**本次测量**的
-                 *     constraints.maxWidth/Height —— 与 Surface 像素无关了，
-                 *     因为 Surface 本来就铺满容器（aspectRatio 已锁网格比例）。
+                 *     screenBox 只存归一化矩形（0~1），换算只用**本次测量**的
+                 *     constraints.maxWidth/Height —— 与 Surface 像素无关
+                 *     （Surface 本来就铺满容器，aspectRatio 已锁网格比例）。
                  *
                  * 三件元素与配色逐项照搬 app.css：
                  *   电源图标 46dp（窄屏 34dp）、色 #4A5568
@@ -1035,20 +1065,14 @@ private fun EmulatorScreen(
                                         strokeWidth = sw,
                                         cap = StrokeCap.Round,
                                     )
-                                    /* 🔴 2026-12-19 先生反馈「已关机图标倒了，圆圈开口应该朝上」。
-                                     *
-                                     * 错因：drawArc 的起始角换算方向反了。
-                                     * SVG 里那段弧是 M7.2 6.4 A7.2 7.2 0 1 0 16.8 6.4 ——
+                                    /* drawArc 的起始角（电源键图标：缺口朝上）：
+                                     * SVG 里那段弧是
+                                     * M7.2 6.4 A7.2 7.2 0 1 0 16.8 6.4 ——
                                      * large-arc=1 + sweep=0（逆时针），从左边起笔绕过底部到右边，
                                      * 所以**缺口在正上方**，这是电源键的标准图形。
                                      *
-                                     * 之前按「数学角 -131.81° 起、逆时针 276.38°」换算时，
-                                     * 把方向套进了 Android 的顺时针坐标系却没一起翻符号，
-                                     * 得到 131.81° 起顺时针扫 276.38°：扫过区间
-                                     * 131.81°→408.19°(=48.19°)，缺口就落在 48° 附近 ——
-                                     * 也就是**右上方偏右**，整体看上去就是"倒过来了"。
-                                     *
-                                     * 正确口径：缺口必须居中在正上方 270°。缺口宽度 =
+                                     * 口径：缺口必须居中在正上方 270°（Android 的 drawArc
+                                     * 是顺时针坐标系，直接按下面的角度算）。缺口宽度 =
                                      * 360 - 276.38 = 83.62°，两侧各 41.81°，
                                      * 所以起点 = 270° + 41.81° = 311.81°，
                                      * 顺时针扫 276.38° 到 588.19°(=228.19°)，
@@ -1086,14 +1110,10 @@ private fun EmulatorScreen(
             }
         }
 
-        /* 🔴 2026-12-22 先生：「安卓版点开『关于』后，没有背景模糊效果」。
-         *
-         * 为什么之前做不出来：关于是 Compose `Dialog`，它开的是**独立 Window**，
-         * 窗口里的内容无法模糊窗口外的主界面 —— 只能在 Dialog 内部加模糊，
-         * 而那样会把弹窗自己的文字也糊掉（见 AboutDialog.kt 里「第三次修」的注释）。
-         *
-         * 正解：**模糊加在主界面这一层**（showAbout 为真时），Dialog 是独立窗口、
-         * 不受这个 blur 影响，于是「底下的模拟器画面是糊的、关于窗口是清晰的」
+        /* 模糊加在主界面这一层（showAbout 为真时），不是加在 Dialog 里：
+         * 关于是 Compose `Dialog`，开的是**独立 Window**，窗口里的内容无法模糊窗口外
+         * 的主界面；若只在 Dialog 内部加 blur，会把弹窗自己的文字也糊掉。
+         * 加在这一层 → 「底下的模拟器画面是糊的、关于窗口是清晰的」
          * —— 等价于 Web 版的 `backdrop-filter: blur(2px)`。
          *
          * 用的是 `Modifier.blur`：API 31+ 走 RenderEffect 真模糊，
@@ -1107,9 +1127,7 @@ private fun EmulatorScreen(
                 /* Modifier.blur 在这里只糊得到「顶栏/底栏」这类 Compose 自绘内容，
                    画面本身（SurfaceView 独立合成层）糊不到 —— 所以另外在
                    screenContent 里贴 PixelCopy 截图的模糊版。
-                   两个一起用：截图失败时至少还有这层的模糊（上一版删掉它又截不到图，
-                   结果整个模糊都没了 —— 先生 2026-12-22 指出「连画面之外的文字
-                   也没有模糊了」）。 */
+                   两个一起用：截图失败时至少还有这层的模糊，不能把这里删掉。 */
                 .then(
                     if (showAbout) {
                         Modifier.blur(2.dp)
@@ -1119,7 +1137,7 @@ private fun EmulatorScreen(
                 ),
         ) {
             if (fullscreenOn) {
-                /* 画面全屏（先生 2026-12-21）：只留模拟器画面，隐藏顶栏、功能键栏、
+                /* 画面全屏：只留模拟器画面，隐藏顶栏、功能键栏、
                    底栏、外设面板、toast 等一切其他内容；画面按自身比例居中，不溢出屏幕。
                    3D 电视用 TV_GRID_ASPECT，普通机器 4:3。背景纯黑，四周不留机身背板。
                    退出：按系统返回键，或点一下画面。 */
@@ -1144,18 +1162,12 @@ private fun EmulatorScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color(0xFF2E343C))
-                        /* 🔴 2026-12-19 性能修复（先生报「切面板卡、打开下拉菜单有延迟」）。
+                        /* 背板小孔点阵必须烘成位图：
+                         * drawBehind 的 lambda 在**每一次重绘**都会执行，上层任何 State 变化
+                         * （切面板、开下拉、帧率读数每秒更新）都会触发重组 + 重绘 →
+                         * 每轮把整屏小孔重画一遍。1080p 上 5dp 一格约 2 万个圆，
+                         * 一个 drawCircle 一次独立的 Skia 路径填充，单次重绘几十毫秒。
                          *
-                         * 原来是 drawBehind 里用双层 while 循环 drawCircle 逐点画背板小孔。
-                         * 注释当时写着「只在尺寸变化时重画」，**这是错的**：
-                         * drawBehind 的 lambda 在**每一次重绘**都会执行，而上层任何 State
-                         * 变化（切面板、开下拉、帧率读数每秒更新）都会触发重组 + 重绘 →
-                         * 每一轮都把整屏小孔重画一遍。1080p 上 5dp 一格约 2 万个圆，
-                         * 一个 drawCircle 就是一次独立的 Skia 路径填充，
-                         * 单次重绘几十毫秒，主线程直接被它吃掉 ——
-                         * 表现出来就是「换个面板画面卡一下、下拉菜单点半天才弹」。
-                         *
-                         * 现在拆开：
                          *   · 渐变很便宜，照旧每次 drawRect（一个 shader 填充）
                          *   · 小孔点阵用 drawWithCache 烘成 ImageBitmap，**只栅格化一次**，
                          *     之后每帧只是 drawImage 贴一张位图（GPU 走纹理，几乎零成本）
@@ -1198,12 +1210,10 @@ private fun EmulatorScreen(
                 ) {
                     // ---- 顶栏 ----
                     MachineTopBar(
-                        /* 🔴 2026-12-19：这里原来直接读 controller.isRunning —— 那是
-                           普通 getter，不是 Compose State。关机后控制器内部值变了，
-                           但 Compose 不知道要重组，顶栏灯色就**不会刷新**
-                           （这也是 v29 那次「绿点不熄灭」的另一半原因：
-                            我只改了控制器里的值，界面读的是非 State 字段）。
-                           现在读一个随 500ms 轮询同步的 State。 */
+                        /* 必须读 State 而不是 controller.isRunning：那是普通 getter，
+                           不是 Compose State —— 关机后控制器内部值变了，但 Compose
+                           不知道要重组，顶栏灯色就**不会刷新**。
+                           这里读一个随 500ms 轮询同步的 State。 */
                         running = runningUi,
                         paused = pausedUi,
                         /* 通电 + 已载入：顶栏要把「关机」和「待机」分成两种灯色，
@@ -1213,10 +1223,7 @@ private fun EmulatorScreen(
                         /* 学习机标志（Web 版 App.tsx:887 的 .tag-learn）。 */
                         learningMachine = learnUi,
                         fps = fpsReadout,
-                        /* 🔴 2026-12-19 先生指出「这种警告和提示信息根本不用管顶栏那个指示灯，
-                           你看看 web 版逻辑是什么，照搬」—— 先生说得对，我照 Web 版重做。
-                         *
-                         * Web 版（App.tsx:908）顶栏状态灯**只读核心状态机** state.status：
+                        /* 顶栏状态灯**只读核心状态机** state.status（照 Web 版 App.tsx:908）：
                          *   idle/loading/ready/running/paused/error 六态（STATUS_TEXT）。
                          * 其中 error 只在三处出现（useEmulator.ts:658/671/713）——
                          * ROM 缓冲分配失败、ROM 载入失败、载入过程抛异常，
@@ -1226,18 +1233,20 @@ private fun EmulatorScreen(
                          * showNotice(msg,'warn') → **悬浮 toast**（App.tsx:1048），
                          * 5 秒自动消失，跟顶栏灯**完全无关**。
                          *
-                         * 所以这里顶栏只留 error（真故障），stateNote 挪去 toast。 */
+                         * 所以顶栏只留 error（真故障），stateNote 挪去 toast。 */
                         statusNote = if (error.isNotEmpty()) error else "",
                         statusIsError = error.isNotEmpty(),
                         keyboardOn = keyboardOn,
                         onToggleKeyboard = {
-                            /* 顶栏总开关。打开时顺手把 IME 也唤出（Web 版虚拟键盘栏
-                               一挂载就聚焦唤出输入法）；关闭时 IME 一并收起，
-                               并把按住中的修饰键全部松开 —— 整排键都要消失了，
-                               Ctrl 若还停在按下态，后续按键会被当成组合键。 */
+                            /* 顶栏总开关**只管功能键栏出不出现**，不碰系统输入法：
+                               打开时只把快捷键盘栏亮出来；系统触摸键盘要等用户点
+                               快捷栏最右边那颗 ⌨ 键才唤出（那颗键走 imeOn）。
+                               关闭时连 imeOn 一起归零，并把按住中的修饰键全部松开
+                               —— 整排键都要消失了，Ctrl 若还停在按下态，
+                               后续按键会被当成组合键。 */
                             keyboardOn = !keyboardOn
-                            imeOn = keyboardOn
                             if (!keyboardOn) {
+                                imeOn = false
                                 heldModifiers.forEach { code -> controller.sendKey(code, false) }
                                 heldModifiers = emptySet()
                             }
@@ -1305,7 +1314,7 @@ private fun EmulatorScreen(
                                    照 Web 版 App.tsx:1535 setImeOpen(v => !v)：
                                    只翻 imeOn，keyboardOn 保持 true ——
                                    功能键栏必须留着，否则用户收起输入法后
-                                   Esc/Tab/Ctrl 就一起没了，正是先生指出的错误。 */
+                                   Esc/Tab/Ctrl 就一起没了。 */
                                 imeOn = imeOn,
                                 onToggleIme = {
                                     /* 按**真实**可见性决定收起还是呼出 —— 不能盲翻 imeOn：
@@ -1335,10 +1344,8 @@ private fun EmulatorScreen(
                         modifier = Modifier.fillMaxSize(),
                         controller = controller,
                         modemUi = modemUi,
-                        /* 🔴 2026-12-19 修复「modem 拨号坏了」+ 兼顾性能。
-                         *
-                         * 回调用 remember 固定住引用：如果每次重组都新建 lambda，
-                         * ControlPanelHost 的参数就会每次都变，虽然它不是 State
+                        /* 回调用 remember 固定住引用：每次重组都新建 lambda 的话，
+                         * ControlPanelHost 的参数每次都会变 —— 虽然它不是 State
                          * 不会自己触发重组，但会给 Compose 多一次无效比较。
                          * remember 让它在整个页面生命周期里是同一个对象。 */
                         onToggleModemPower = remember(controller) {
@@ -1383,6 +1390,15 @@ private fun EmulatorScreen(
                     }
                         },
                     )
+
+                    /* ---- 底栏：操作提示文案，横贯整屏最下方（对应 Web 版 .bottombar）。
+                       竖屏横屏都显示 —— 横屏时画面在左、面板在右，这一条把整页下方收口，
+                       视觉上与顶栏上下呼应。
+                       没有「面板」收起/展开按钮：安卓的控制面板常驻，不存在收起状态。 */
+                    BottomHintBar(
+                        padOn = padOn,
+                        learningMachine = learnUi,
+                    )
                 }
             }
         }
@@ -1395,10 +1411,9 @@ private fun EmulatorScreen(
 
         /* 帧率轮询（每秒一次）：帧计数差值是真实渲染帧率，比理论场频更能反映实机状态。
          *
-         * 🔴 2026-12-20 改成按**真实耗时**算小数：原来直接用「一秒内的帧数」
-         * 当帧率，读出来是整数（50 / 60），数码管只能显示 50.0 这种值，
-         * 而且采样窗口整好一秒、稍有偏差就会跳到 49 或 51。
-         * 现在按两次采样之间的实际毫秒数折算，读数带一位小数，
+         * 按**真实耗时**算小数：直接用「一秒内的帧数」当帧率的话读数是整数（50 / 60），
+         * 且采样窗口整好一秒、稍有偏差就会跳到 49 或 51。
+         * 按两次采样之间的实际毫秒数折算，读数带一位小数，
          * 与 Web 版 useEmulator 的 fps 口径一致。 */
         LaunchedEffect(controller) {
             var lastCount = controller.frameCount
@@ -1416,17 +1431,15 @@ private fun EmulatorScreen(
 
         // 隐藏输入框：只用来接收软键盘/物理键盘的输入，本身不可见。
         //
-        // 🔴 2026-12-18 关键修正：之前写的是 `value = ""` + `onValueChange` 里只发键，
-        // 这在 Compose 里是**受控输入**——状态永远是空串，框架每次都会把输入框重置，
+        // 必须非受控（用 remember 保存真实文本）：若写成 `value = ""` + onValueChange
+        // 里只发键，就是**受控输入** —— 状态永远是空串，框架每次都会把输入框重置，
         // 输入法提交的文本被丢弃，onValueChange 甚至可能不触发。
-        // 现在改成非受控：用 remember 保存真实文本，收到就转发（缓冲不清空，见下）。
         var inputBuffer by remember { mutableStateOf("") }
         // 上次收到的输入框文本：用来按**内容**比对出新增的字符。
-        // 🔴 2026-12-23 修「输入引号/e 之后所有按键都变成同一个字符」。
-        // 旧实现用长度判增量（text.length > lastSubmitted）。但输入法在 composing /
-        // 自动更正时会提交**替换式**内容（长度不变、内容变了），例如把 "e" 换成 "q" ——
-        // 长度判据算出 added 为空 → 一个字符都不发 → 输入停在上一个成功发出的字符上。
-        // 改成内容比对：剥掉与上次相同的公共前缀和公共后缀，中间那段才是这次新增的。
+        // 必须按**内容**比对：输入法在 composing / 自动更正时会提交**替换式**内容
+        // （长度不变、内容变了），例如把 "e" 换成 "q"。若按长度判增量，
+        // 算出 added 为空 → 一个字符都不发 → 输入停在上一个成功发出的字符上。
+        // 做法：剥掉与上次相同的公共前缀和公共后缀，中间那段才是这次新增的。
         var lastText by remember { mutableStateOf("") }
         BasicTextField(
             value = inputBuffer,
@@ -1468,10 +1481,10 @@ private fun EmulatorScreen(
 /**
  * 抓取 SurfaceView 当前一帧到指定 Bitmap（可复用），返回 (复用的 Bitmap, ImageBitmap)。
  *
- * 用于「关于」弹窗的动态模糊背景（2026-12-22）：
+ * 用于「关于」弹窗的动态模糊背景：
  *   SurfaceView 的 Surface 是独立合成层，Compose 的 Modifier.blur 碰不到它 ——
  *   只能先拍下来再模糊。关于框打开期间**反复**调用本函数刷新同一块 Bitmap，
- *   背景里就能看见画面继续在动（v149 之前只拍一帧 → 冻住的定帧）。
+ *   背景里就能看见画面继续在动；只拍一帧的话就是冻住的定帧。
  *
  * reuse：上一轮的 Bitmap，尺寸相同就直接覆盖它（避免每帧分配 8MB 触发 GC 抖动）；
  *        尺寸变了或为 null 就新建。调用方负责回收它。
@@ -1536,12 +1549,11 @@ private fun captureSurfaceBitmapInto(
 /**
  * 串行输入队列：**同一时刻只允许一次「按下-松开」在飞**。
  *
- * 🔴 2026-12-19：原来每个字符都立刻按下、60ms 后松开。快速输入时，
- * 第 2 个字符的「按下」会赶在第 1 个字符的「松开」之前到达，
- * 键盘矩阵每帧只扫一次 —— 同一个键「按下→按下→松开」，中间那次按下被吞，
+ * 必须排队：每个字符都立刻按下、60ms 后松开的话，快速输入时第 2 个字符的
+ * 「按下」会赶在第 1 个字符的「松开」之前到达，而键盘矩阵每帧只扫一次 ——
+ * 同一个键「按下→按下→松开」，中间那次按下被吞，
  * 结果就是**输入 8 位只发出去 7 位**。
- *
- * 现在改成排队：队列里有待处理的字符时，上一个松开完成后才发下一个按下。
+ * 队列里有待处理的字符时，上一个松开完成后才发下一个按下。
  * 60ms 间隔（按下与松开要落在不同帧）保留，但不再彼此重叠。
  */
 private val keyQueue = ArrayDeque<Triple<String, Boolean, EmulatorController>>()
@@ -1575,7 +1587,7 @@ private fun drainKeyQueue() {
     val (code, withShift, controller) = next
     if (withShift) {
         controller.sendKey("ShiftLeft", true)
-        // 🔴 2026-12-23 修「BBG 机型 Shift 上下档键失效」（`+`变`=`、`*`变`8`）。
+        // BBG 的 Shift 上下档键要求 Shift 与字符键**间隔约 2 帧**（否则 `+`变`=`、`*`变`8`）：
         //
         // 固件每帧只扫一次键盘、再按帧把 Shift 状态写进 $5FED；查表前要读 $5FED 的
         // bit5 决定走大写表还是小写表。若 Shift 与字符键在同一帧内按下，固件扫描时
@@ -1681,7 +1693,19 @@ private fun EmulatorWorkspace(
     Layout(
         modifier = modifier.fillMaxWidth(),
         content = {
-            Box { screen() }
+            /* 画面区也是悬浮卡片，与顶栏/面板同一套修饰（见 Web 版）：
+             *   · 圆角 8dp（与顶栏/面板同半径）
+             *   · floatingCard(radius = 8.dp) —— 双层外投影 + 顶部 1px 内高光 + 底部内影
+             *   · skinBorder() —— 1dp 渐变描边（上沿亮、其余三边暗）
+             * 四周留白由下面的 Layout 测量控制（screenGap = 8dp，与顶栏左右 8dp 同边距）。
+             * clipToBounds 要放在圆角之上（先 clip 再画背景/描边）：
+             * SurfaceView 走 AndroidView，会被父容器的 clip 裁成圆角。 */
+            Box(
+                modifier = Modifier
+                    .floatingCard(radius = 8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .skinBorder(radius = 8.dp),
+            ) { screen() }
             Box { inputs() }
             Box { panel() }
         },
@@ -1690,24 +1714,56 @@ private fun EmulatorWorkspace(
         val height = bounds.maxHeight
         val inputBar = children[1].measure(Constraints(maxWidth = width, maxHeight = height / 2))
         val availableHeight = height - inputBar.height
-        val screenAreaWidth = if (landscape) (width * 0.54f).roundToInt() else width
+        /* 画面浮动容器四周的留白：与顶栏左右 8dp 同一套边距，
+           让画面「浮」在点阵背板上，不与屏幕任何一侧贴边。 */
+        val screenGap = 8.dp.roundToPx()
+        /* 横屏下画面宽度不能锁死在 `width * 0.54f`（屏幕宽 54%）：平板横屏（如 1280×800
+         * 这类宽屏）下 54% 宽按 4:3 算出的画面高度只有可用高度的六七成 ——
+         * 画面下方留一大条空白，而右边面板还占着 46% 宽度。
+         *
+         * 所以横屏**由高度反推宽度** ——
+         *   1) 画面按宽高比尽量撑满可用高度（`screenHeight = availableHeight`）
+         *   2) 宽度 = 高度 × 宽高比，但不允许把面板挤到小于 `panelMinWidth`
+         *   3) 剩下的宽度全给面板（面板自己会按宽度自适应，标签条可横向滚动）
+         * 竖屏保持原样（竖屏宽度本来就紧张，画面按宽度适配）。
+         */
+        /* 画面可用尺寸要先减去四周留白（screenGap）：
+           横屏时画面列宽 = screenAreaWidth 含左右留白，所以画布可用高 = availableHeight - 2*gap。 */
+        val screenAreaWidth = if (landscape) {
+            val panelMinWidth = 300.dp.roundToPx()
+            // 画面理想宽度（撑满高度）与「面板至少留 panelMinWidth」取小者
+            val idealW = ((availableHeight - 2 * screenGap) * screenAspect).roundToInt()
+            minOf(idealW + 2 * screenGap, (width - panelMinWidth).coerceAtLeast(0))
+        } else width
         val panelMinHeight = if (landscape) 0 else minOf(112.dp.roundToPx(), availableHeight / 2)
         val screenAreaHeight = availableHeight - panelMinHeight
-        val screenWidth = minOf(screenAreaWidth, (screenAreaHeight * screenAspect).roundToInt())
-        val screenHeight = minOf(screenAreaHeight, (screenWidth / screenAspect).roundToInt())
+        val screenWidth = if (landscape) {
+            screenAreaWidth - 2 * screenGap
+        } else {
+            minOf(width - 2 * screenGap, ((screenAreaHeight - 2 * screenGap) * screenAspect).roundToInt())
+        }
+        val screenHeight = minOf(screenAreaHeight - 2 * screenGap, (screenWidth / screenAspect).roundToInt())
         val display = children[0].measure(Constraints.fixed(screenWidth, screenHeight))
         val controls = children[2].measure(
-            if (landscape) Constraints.fixed(width - screenAreaWidth, availableHeight)
-            else Constraints.fixed(width, availableHeight - screenHeight),
+            /* 横屏时面板从 EmulatorWorkspace 顶部（y=0）开始放，顶栏自己的下沿没有留白
+             * → 面板标签条直接贴住顶栏。这里给面板顶部留一个 screenGap
+             * （8dp，与顶栏左右边距、画面四周留白同一套数值），高度相应减掉，
+             * 底部仍然贴齐屏幕底。 */
+            if (landscape) Constraints.fixed(width - screenAreaWidth, availableHeight - screenGap)
+            else Constraints.fixed(width, availableHeight - screenHeight - 2 * screenGap),
         )
         layout(width, height) {
-            display.placeRelative((screenAreaWidth - screenWidth) / 2, 0)
+            /* 画面在画面列内居中，四周各留 screenGap（横屏时上下也留）。 */
+            display.placeRelative(
+                (screenAreaWidth - screenWidth) / 2,
+                if (landscape) (availableHeight - screenHeight) / 2 else screenGap,
+            )
             if (landscape) {
-                controls.placeRelative(screenAreaWidth, 0)
+                controls.placeRelative(screenAreaWidth, screenGap)
                 inputBar.placeRelative(0, availableHeight)
             } else {
-                inputBar.placeRelative(0, screenHeight)
-                controls.placeRelative(0, screenHeight + inputBar.height)
+                inputBar.placeRelative(0, screenGap + screenHeight)
+                controls.placeRelative(0, screenGap + screenHeight + inputBar.height + screenGap)
             }
         }
     }

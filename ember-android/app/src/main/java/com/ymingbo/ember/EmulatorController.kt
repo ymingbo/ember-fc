@@ -79,13 +79,10 @@ class EmulatorController(private val context: Context) {
     /**
      * 清除已展示过的错误。
      *
-     * 🔴 2026-12-19 先生问「为什么标题栏亮红灯，报内核错误」——
-     * 根因之一就在这里：lastError 全项目有十来处写入，**没有一处清除**，
-     * 所以哪怕是一次性、早已自愈的偶发错误（比如某次插盘失败、
-     * 或旧版本留下的 "内核错误" 字符串），红灯会一直亮到进程重启，
-     * 让人误以为机器现在还在出错。
-     *
-     * 现在界面确认展示后就可以调它清掉；下一次真出事会重新写进来。
+     * lastError 全项目有十来处写入，若**没有一处清除**，
+     * 哪怕是一次性、早已自愈的偶发错误（比如某次插盘失败），
+     * 红灯会一直亮到进程重启，让人误以为机器现在还在出错。
+     * 界面确认展示后调它清掉；下一次真出事会重新写进来。
      */
     fun clearError() {
         lastError = ""
@@ -94,9 +91,7 @@ class EmulatorController(private val context: Context) {
     /**
      * 把核心错误串清洗成**纯中文提示**。
      *
-     * 🔴 2026-12-19 先生：「CoreError:请先关闭Modem再存档(hardware.stateUnsupported)
-     * 不需要这么复杂，怎么前后还有英文，只需要中文就可以了啊」。
-     *
+     * 核心错误串只需中文提示，前后的英文要剥掉。
      * 那串英文是 `ember_web_api.cpp:230` 拼的：
      *   lastError = "CoreError: " + e.what() + " (" + e.code() + ")";
      * 其中 `e.what()` 才是给人看的（「请先关闭 Modem 再存档」），
@@ -130,7 +125,7 @@ class EmulatorController(private val context: Context) {
     /**
      * 外设机械音效（软驱/打印机/磁带/马达）。
      *
-     * 2026-12-18 接入：素材与 Web 版同一份 mechanical.wav，
+     * 素材与 Web 版同一份 mechanical.wav，
      * 播放走独立 AudioTrack，与模拟器声音完全隔离。
      * 这里只在**状态变化**时触发（新写入、马达刚启动、打印头活动位图变了），
      * 不做每帧无脑播放 —— 否则一秒钟几十声，比没声音还糟。
@@ -143,13 +138,11 @@ class EmulatorController(private val context: Context) {
 
     /** 跑帧循环是否在运行（顶栏状态灯用）。
      *
-     * 🔴 2026-12-19 语义修正。原来 `running` 只在 loadMachine 置 true、
-     * 之前 v29 又在 powerOff 里置 false，于是：
-     *   关机 → running=false → 再开机时**没有任何地方把它置回 true**
-     *   → 顶栏灯灭、`isRunning` 永久 false → 表现就是
-     *   「关机后似乎被暂停了，再次开机画面不动」。
+     * 注意 `running` 字段（下面的私有变量）语义是「**已载入 ROM**」，不是「在跑」；
+     * 若把它当「在跑」用（关机置 false、开机又没人置回 true），
+     * 就会出现「关机后似乎被暂停了，再次开机画面不动」。
      *
-     * 现在对齐 Web 版的六态（useEmulator.ts）：
+     * 状态对齐 Web 版的六态（useEmulator.ts）：
      *   idle    —— 没载入任何机器           → 灯：暗底座
      *   loading —— 正在载入                 → 灯：琥珀
      *   ready   —— 已载入、未通电（关机）    → 灯：琥珀
@@ -157,14 +150,12 @@ class EmulatorController(private val context: Context) {
      *   paused  —— 已通电、帧循环停住        → 灯：暗绿
      *   error   —— 机器起不来               → 灯：红
      *
-     * 🔴 2026-12-19 修正（先生反馈「关机状态还是绿点，跟 web 版不一致」）：
-     *   本类的 `running` 字段语义是「**已载入 ROM**」，不是「在跑」——
-     *   这个名字从 v29 起就没改，很容易误读。
-     *   而 `isRunning` 之前写成 `running && !paused`，**漏了通电判断**：
+     * `isRunning` 必须把通电一并纳入（直接问核心）：
+     *   若写成 `running && !paused`，**漏了通电判断** ——
      *   关机只清 paused、running 保持 true → isRunning 仍为 true
-     *   → 顶栏拿到「在跑」→ 绿点长亮。这正是先生看到的现象。
+     *   → 顶栏拿到「在跑」→ 关机状态还是绿点。
      *
-     *   现在 isRunning 把通电一并纳入（直接问核心），于是：
+     *   纳入通电后：
      *     关机 → isRunning=false → 顶栏按「已载入未通电」显示琥珀就绪，
      *     与 Web 版 powerOff 里 `status: 'ready'`（useEmulator.ts:752）一致。
      */
@@ -193,8 +184,7 @@ class EmulatorController(private val context: Context) {
         private set
 
     /**
-     * 🔴 2026-12-19 先生指出「Web 版识别到是学习机，标题栏就显示学习机标志，
-     * 是游戏就没有，这个功能没移植过来」。
+     * 学习机机型标题栏显示学习机标志，游戏机型没有。
      *
      * **判定依据必须问核心，不能看清单**。
      * Web 版 useEmulator.ts:305 写的是 `instance.hasKeyboard()` →
@@ -245,7 +235,7 @@ class EmulatorController(private val context: Context) {
     /**
      * 两个手柄口当前按下的按键位掩码。
      *
-     * 🔴 为什么掩码要放这里而不是直接塞给 JNI：核心的 `setButtons(port, mask)`
+     * 为什么掩码要放这里而不是直接塞给 JNI：核心的 `setButtons(port, mask)`
      * 收的是**完整位集合**，不是单个键。若前端每次只传单个键的位，
      * 按 A 再按 B 会把 A 覆盖掉（B 单独生效），松开 B 又会让 A 一起失效。
      * Web 版同样在 `useEmulator.ts` 里用 controller1Ref/controller2Ref 维护掩码。
@@ -278,10 +268,10 @@ class EmulatorController(private val context: Context) {
         post {
             val h = handle
             if (h == 0L) return@post
-            /* 🔴 2026-12-19 端口门禁：单口机型（步步高 / 小霸王97 / 中华学习机 /
+            /* 端口门禁：单口机型（步步高 / 小霸王97 / 中华学习机 /
                邦谷 / 苹果II / 苹果IIe）根本没有 2 号手柄，给它们发 2 号口指令
-               会让核心抛 CoreError —— 以前这个异常穿过 JNI 边界把进程打死，
-               表现就是「游戏中断开手柄闪退」。
+               会让核心抛 CoreError —— 异常穿过 JNI 边界会把进程打死
+               （游戏中断开手柄闪退）。
                核心侧已包 catchAll 兜底，这里再挡一道：宿主本来就不该发。 */
             if (port > padPortHint) return@post
             val index = port - 1
@@ -294,8 +284,8 @@ class EmulatorController(private val context: Context) {
     /**
      * 松开某个手柄口的所有键（手柄栏收起、界面失焦时调用，防止方向键卡住）。
      *
-     * ⚠️ 单口机型传 2 会**直接被忽略**，不再转发给核心 —— 那正是
-     * 「步步高断开手柄闪退」的触发点（2 号口 → CoreError → 穿 JNI → abort）。
+     * ⚠️ 单口机型传 2 会**直接被忽略**，不转发给核心 —— 那正是
+     * 「断开手柄闪退」的触发点（2 号口 → CoreError → 穿 JNI → abort）。
      */
     fun releasePad(port: Int) {
         if (port !in 1..2) return
@@ -341,12 +331,11 @@ class EmulatorController(private val context: Context) {
     /**
      * 阻塞等待模拟线程执行完并返回结果（界面线程调用会等待）。
      *
-     * 🔴 2026-12-20 死锁防护：
-     * 若在**模拟线程自身**调用本函数，post 出去的任务只能等自己完成，
-     * latch.await() 永远等不到 → 模拟线程永久死锁（后续所有任务饿死）。
-     * 这正是 SlotPanel.refresh() → hasSlots() 造成的。
+     * 死锁防护：若在**模拟线程自身**调用本函数，post 出去的任务只能等自己完成，
+     * latch.await() 永远等不到 → 模拟线程永久死锁（后续所有任务饿死）
+     * （SlotPanel.refresh() → hasSlots() 就是这条路径）。
      *
-     * 现在检测调用线程：已在模拟线程上就直接执行块 —— 此时线程亲和性天然满足。
+     * 所以检测调用线程：已在模拟线程上就直接执行块 —— 此时线程亲和性天然满足。
      * 另外异常时也必须 countDown，否则界面线程会永久挂起。
      */
     fun <T> call(block: () -> T): T {
@@ -389,7 +378,7 @@ class EmulatorController(private val context: Context) {
         unpackPlugins()
         handle = EmberNative.nativeCreate(pluginDir.absolutePath)
         if (handle == 0L) {
-            /* P1-5：核心创建失败现在返回 0 句柄（不再给半成品），
+            /* 核心创建失败返回 0 句柄（不给半成品），
                原因从 ember_get_create_error() 取（nativeCreateError）。 */
             val detail = EmberNative.nativeCreateError()
             lastError = if (detail.isNullOrBlank()) "创建模拟器实例失败" else "创建模拟器实例失败：$detail"
@@ -414,8 +403,8 @@ class EmulatorController(private val context: Context) {
             paused = false
             /* 旧存档同时作废：存档块里记着机型和卡带指纹，换过就必然对不上，
                读回去只会报 stateCorrupt。Web 版 App.tsx:740/699 在换机型、
-               换卡带两条路径上都显式清 savedStateRef —— 安卓之前漏了这两处，
-               结果是读档键亮着但一点就失败。 */
+               换卡带两条路径上都显式清 savedStateRef —— 安卓两条都要清，
+               否则读档键亮着但一点就失败。 */
             if (savedState != null) savedState = null
             val romData = runCatching { readAsset(rom) }
                 .onFailure { lastError = "读取 ROM 失败：${it.message}" }
@@ -469,8 +458,7 @@ class EmulatorController(private val context: Context) {
             val h = handle
             if (h == 0L) return@post
             paused = false
-            /* 换卡带同样作废旧存档（Web 版 App.tsx:699 这条路径专门补过：
-               "换了卡带，旧存档同样作废 —— 之前这条路径漏了清"）。 */
+            /* 换卡带同样作废旧存档（Web 版 App.tsx:699 同此口径）。 */
             if (savedState != null) savedState = null
             machineName = "卡带"
             currentMachineId = "cartridge"
@@ -511,10 +499,9 @@ class EmulatorController(private val context: Context) {
     /**
      * 切换机型前的状态检查。
      *
-     * 🔴 2026-12-20：整体跑在模拟线程上（withContext(simDispatcher)），
-     * 一旦模拟线程被卡住，这个调用会永远等不到调度 —— 界面表现是
-     * 「正在载入」之后既不启动也不报错。改为在本协程直接读状态，
-     * 只有真正需要暂停核心那一步才 post 到模拟线程。
+     * 整体跑在模拟线程上（withContext(simDispatcher)）时，一旦模拟线程被卡住，
+     * 这个调用会永远等不到调度 —— 界面表现是「正在载入」之后既不启动也不报错。
+     * 所以在本协程直接读状态，只有真正需要暂停核心那一步才 post 到模拟线程。
      */
     suspend fun prepareMachineSwitch(): SwitchCheck {
         val slots = floppySlots()
@@ -647,9 +634,8 @@ class EmulatorController(private val context: Context) {
     /**
      * 音频暂停（Activity 熄屏 / 切后台时调用）。
      *
-     * 🔴 2026-12-18 修「息屏后再亮屏没声音」：原来完全没有生命周期处理，
-     * 系统暂停 AudioTrack 后就再也没人叫醒它 —— 亮屏后画面照跑、声音永久消失，
-     * 而且复位也没用（复位只重启核心，不动音频通路）。
+     * 必须有生命周期处理：系统暂停 AudioTrack 后就再也没人叫醒它 ——
+     * 亮屏后画面照跑、声音永久消失，而且复位也没用（复位只重启核心，不动音频通路）。
      */
     fun pauseAudio() {
         audio?.pause()
@@ -675,11 +661,9 @@ class EmulatorController(private val context: Context) {
             EmberNative.nativePowerOn(h)
             if (!wasPowered) modem?.onMachineStarted()
         }
-        /* 🔴 2026-12-19 二次修正（先生反馈「关机后似乎被暂停了，再次开机画面不动」）。
-         *
-         * v29 我在这里写了 `running = false`，那是错的：running 只代表
-         * 「机器已载入」，把它置 false 就等于「机器没了」，而再开机时
-         * 没有任何地方会把它置回 true —— 于是重新开机画面永远不动。
+        /* 不能在这里动 `running`：它只代表「机器已载入」，置 false 就等于
+         * 「机器没了」，而再开机时没有任何地方会把它置回 true ——
+         * 于是重新开机画面永远不动（「关机后似乎被暂停了」）。
          *
          * 正确做法：电源开关只管 `paused` 与核心自身。
          * Web 版（useEmulator.ts:735）断电后 status 从 running 退回 ready，
@@ -764,8 +748,7 @@ class EmulatorController(private val context: Context) {
      * 绝对坐标 x/y 与相对位移 dx/dy 是**并列的两套**：
      *   · 裕兴学习机吃绝对坐标（自己算增量）
      *   · 步步高 / 小霸王吃 dx/dy（MouseMotion::take 只读位移，x/y 完全不看）
-     * 只送 x/y 会让后两类机型的指针纹丝不动 —— 2026-12-18 先生报的
-     * 「步步高和小霸王鼠标动不了」就是这个原因。
+     * 只送 x/y 会让后两类机型的指针纹丝不动（步步高和小霸王鼠标动不了）。
      */
     fun sendMouse(kind: Int, x: Int, y: Int, dx: Int = 0, dy: Int = 0, buttons: Int = 0,
                   hasPointer: Boolean = (x >= 0 && y >= 0)) {
@@ -812,17 +795,14 @@ class EmulatorController(private val context: Context) {
     /**
      * 当前机型是否有扩展槽。
      *
-     * 🔴 2026-12-20 修复「安卓模拟线程永久死锁，所有机型都启动不了」。
-     *
-     * 原来这里用 call{}：call{} 把任务 post 到模拟线程并 latch.await() 等它完成。
+     * 不能用 call{}：call{} 把任务 post 到模拟线程并 latch.await() 等它完成，
      * 而 SlotPanel.refresh() 本身就是 controller.post { ... } 到模拟线程执行的，
      * 在模拟线程内部再调 call{} 等于「模拟线程等自己完成」→ 永久死锁。
      *
      * 死锁一旦发生，模拟线程上所有任务全部饿死（载入机型、帧循环、探针），
      * 表现就是「点机型一直显示正在载入，既不启动也不报错」。
-     * 只要打开过「扩展槽」面板就会触发。
      *
-     * 修法：这两个是纯查询接口，直接读原生即可，不必绕线程。
+     * 这两个是纯查询接口，直接读原生即可，不必绕线程。
      */
     fun hasSlots(): Boolean {
         val h = handle
@@ -993,10 +973,10 @@ class EmulatorController(private val context: Context) {
     private fun readPrinterPage(h: Long, index: Int): Triple<Int, Int, ByteArray>? {
         if (h == 0L) return null
         /* 两步：先拿元信息（宽高、字节数），再按 size 分配数组把内容拷回来。
-         * 🔴 2026-12-25：JNI 那边 P1-4 的改动让「容量不足」返回 [0,0,0]，
-         * 探针传 ByteArray(0) 必然容量不足 → 永远 [0,0,0] → return null
-         * → 打印预览「无法读取打印页」。JNI 已改为如实返回尺寸，
-         * 是否真的拷进来了由下面 `out.size >= size` 判断（P1-4 的本意落在这里）。 */
+         * 探针必须能拿到尺寸：若 JNI 在「容量不足」时返回 [0,0,0]，
+         * 传 ByteArray(0) 必然容量不足 → 永远拿不到尺寸 → return null
+         * → 打印预览「无法读取打印页」。所以 JNI 如实返回尺寸，
+         * 是否真的拷进来了由下面 `out.size >= size` 判断。 */
         val probe = EmberNative.nativePrinterGetPage(h, index, ByteArray(0)) ?: return null
         val (width, height, size) = probe
         if (width <= 0 || height <= 0 || size <= 0) return null
@@ -1017,15 +997,14 @@ class EmulatorController(private val context: Context) {
     /**
      * 外设音效的统一驱动。
      *
-     * 🔴 2026-12-18 修正「软驱音效不同步」：
-     * 原来由界面 250ms 轮询调用，颗粒太粗 —— 一次寻道/写入只有几十毫秒，
+     * 必须在跑帧循环里**每帧**调用：
+     * 界面 250ms 轮询颗粒太粗 —— 一次寻道/写入只有几十毫秒，
      * 250ms 采样经常整个错过，听起来就是「声音跟动作对不上」。
-     * Web 版（hooks/useEmulator.ts:526）是**每帧**调 `mechanical.drive(...)`，
-     * 现在改成在跑帧循环里每帧调用，粒度一致。
+     * Web 版（hooks/useEmulator.ts:526）也是每帧调 `mechanical.drive(...)`。
      *
-     * 另外写入计数以前用 modified 标志近似（只在「有未保存修改」时置位、
-     * 保存后清零），根本反映不了写入的**时刻**；现在改读核心真实的
-     * `ember_floppy_writes` 单调计数，与 Web 版同一个接口。
+     * 写入计数必须读核心真实的 `ember_floppy_writes` 单调计数
+     * （与 Web 版同一个接口）：用 modified 标志近似只在「有未保存修改」时置位、
+     * 保存后清零，反映不了写入的**时刻**。
      */
     fun tickPeripheralSound() {
         val s = sfx ?: return
@@ -1267,17 +1246,16 @@ class EmulatorController(private val context: Context) {
         if (h == 0L) return@call false
         val state = EmberNative.nativeSaveState(h)
         if (state == null || state.isEmpty()) {
-            /* 🔴 2026-12-19 先生报红灯显示「请先关闭modem再存档」——
-             * 这条**不是程序故障，是核心的合理限制**：
+            /* 「请先关闭modem再存档」**不是程序故障，是核心的合理限制**：
              * yuxing.cpp:282 `if (modemPort_.enabled()) throw CoreError(
              *   ERROR_STATE_UNSUPPORTED, "请先关闭 Modem 再存档")`。
              * 原因：裕兴存档要序列化二十多个硬件部件，但 modem 连接是外部会话、
              * 不可逆，存进去读回来必然不一致，所以核心宁可拒绝也不产残缺存档。
              *
-             * 而安卓 loadMachine 末尾会自动 modem?.autoPower()（为接通拨号），
+             * 而 loadMachine 末尾会自动 modem?.autoPower()（为接通拨号），
              * 所以裕兴机型**一载入 ROM modem 就是开的** → 存档必然撞上这条。
              *
-             * 之前我把这句写进 lastError → 顶栏红灯常亮，看起来像「内核错误」。
+             * 这句不能写进 lastError → 否则顶栏红灯常亮，看起来像「内核错误」。
              * Web 版对同类限制用的是 showNotice(..., 'warn') 警告级（App.tsx:765），
              * 不是 error。这里照此对齐：**只作为这次操作的返回原因**，
              * 不进 lastError、不点红灯。由调用方以警告样式显示。

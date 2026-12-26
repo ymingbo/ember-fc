@@ -12,8 +12,9 @@ constexpr unsigned BYTE_BITS = 8;
 // FIFO absorbs bursts, so no bytes can be lost at this pace.
 constexpr hw::MasterTime RX_GAP_CPU_CYCLES = 550;
 constexpr hw::MasterTime TX_TIMEOUT_CPU_CYCLES = 300;
-// The Yuxing mouse polls with STA $4016 (0), LDA #1, STA $4016 (1).
-constexpr hw::MasterTime MOUSE_CLOCK_CPU_CYCLES = 6;
+// 裕兴固件的两种时钟脉冲：写 0 后执行 LDA #1、STA $4016，慢速例程另插入五条 NOP。
+constexpr hw::MasterTime MOUSE_FAST_CYCLES = 6;
+constexpr hw::MasterTime MOUSE_SLOW_CYCLES = MOUSE_FAST_CYCLES + 5 * 2;
 }
 
 void YuxingModemPort::enable(bool enabled) {
@@ -26,7 +27,7 @@ void YuxingModemPort::reset() {
   event_ = hw::NO_EVENT;
   irq_.set(false);
   sent_.clear();
-  previousWrite_ = 0xff;
+  mouseLowPending_ = false;
   mouseClock_ = false;
   incoming_.clear();
   calls_.clear();
@@ -73,6 +74,7 @@ void YuxingModemPort::onEvent(hw::MasterTime, std::uint32_t) {
 }
 
 hw::BusRead YuxingModemPort::read(std::uint16_t address) {
+  mouseLowPending_ = false;  // 低电平期间已读端口，后续写 1 不再与该写 0 配对。
   hw::BusRead result = input_.read(address);
   if (!enabled_ || mouseClock_) {
     const auto signal = mouse_.read(address);
@@ -119,15 +121,17 @@ void YuxingModemPort::write(std::uint16_t address, std::uint8_t value) {
   }
   const auto now = scheduler_.now();
   const auto elapsed = now - lastWrite_;
-  mouseClock_ = previousWrite_ == 0 && value == 1 && elapsed == MOUSE_CLOCK_CPU_CYCLES * cpuTicks_;
+  if (elapsed > TX_TIMEOUT_CPU_CYCLES * cpuTicks_) txPosition_ = 0;
+  // 串口发送帧内的零位、停止位和来电握手均不能作为鼠标时钟的起点。
+  mouseClock_ = mouseLowPending_ && value == 1 &&
+                (elapsed == MOUSE_FAST_CYCLES * cpuTicks_ || elapsed == MOUSE_SLOW_CYCLES * cpuTicks_);
+  mouseLowPending_ = value == 0 && txPosition_ == 0 && !noticeStart_ && noticeRead_ == 0 && rxBit_ == BYTE_BITS;
   lastWrite_ = now;
-  previousWrite_ = value;
   if (mouseClock_) {
     mouse_.write(address, 0);
     mouse_.write(address, 1);
     return;
   }
-  if (elapsed > TX_TIMEOUT_CPU_CYCLES * cpuTicks_) txPosition_ = 0;
 
   if (value == 1) {
     noticeStart_ = false;

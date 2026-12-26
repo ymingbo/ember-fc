@@ -12,8 +12,8 @@ OUT_DIR="$WEB_DIR/public/wasm"
 # 项目根目录（env.sh 在这里）
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 
-# 自己加载 Emscripten 环境，不依赖调用方先 source（2026-12-22 隔离测试实测：
-# 裸跑本脚本会报「找不到 emcmake」并中断整条构建链）。
+# 自己加载 Emscripten 环境，不依赖调用方先 source
+# （裸跑本脚本会报「找不到 emcmake」并中断整条构建链）。
 if ! command -v emcmake >/dev/null 2>&1; then
   if [ -f "$REPO_ROOT/env.sh" ]; then
     echo "==> 加载 Emscripten 环境（$REPO_ROOT/env.sh）"
@@ -48,10 +48,9 @@ fi
 # Vite 构建时会把 JS 放到 /assets/ 下，emscripten 胶水代码会从同路径找 .wasm/.data
 # 因此额外复制一份到 dist/assets/，避免生产环境 404
 DIST_ASSETS="$WEB_DIR/dist/assets"
-# 🔴 2026-12-24 第三方审查 P2-3：以前写成 `cp ... 2>/dev/null || true`，
-# 把「复制失败」和「目录不存在（正常跳过）」两种情况一起吞了 ——
-# 构建显示成功、dist 里却没有 .wasm/.data，部署后浏览器 404。
-# 现在：目录不存在就跳过，存在就如实复制、失败即退出（脚本头有 set -e）。
+# 不能写成 `cp ... 2>/dev/null || true` —— 那会把「复制失败」和「目录不存在（正常跳过）」
+# 两种情况一起吞了：构建显示成功、dist 里却没有 .wasm/.data，部署后浏览器 404。
+# 这里：目录不存在就跳过，存在就如实复制、失败即退出（脚本头有 set -e）。
 if [ -d "$DIST_ASSETS" ]; then
   cp "$BUILD_DIR/ember_wasm.wasm" "$DIST_ASSETS/"
   if [ -f "$BUILD_DIR/ember_wasm.data" ]; then

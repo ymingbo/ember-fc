@@ -1,8 +1,7 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
-/* 🔴 2026-12-24 第三方审核 P1-8：发布配置（先生拍板：改用 release 变体、签名用
- *   keystore.properties、**接受混淆**）。
+/* 发布配置：用 release 变体、签名用 keystore.properties、**接受混淆**。
  *
  * 签名信息从不入库：
  *   ember-android/keystore.properties  （已加入 .gitignore）
@@ -42,10 +41,10 @@ android {
         minSdk 24
         targetSdk 34
         // versionCode 独立递增，保证可覆盖安装旧安卓版。
-        versionCode 182
-        versionName '1.5.3'
+        versionCode 234
+        versionName '1.5.4'
         // 关于弹窗显示的版本号。与 versionName 同源，改版本号只需改上面两行。
-        buildConfigField 'String', 'APP_VERSION', '"1.5.3"'
+        buildConfigField 'String', 'APP_VERSION', '"1.5.4"'
         /* 正式发布标志（BUILD_RELEASE）—— P1-8 后改为按变体注入，见 buildTypes：
          *   release 变体 → "1"（正式版，关于框只显示 1.5.2）
          *   debug 变体   → "0"（测试版，关于框显示 1.5.2-test-v{versionCode}）
@@ -68,10 +67,12 @@ android {
         }
     }
 
+    // 诊断开关独立于测试版标志，正式构建始终禁用。
+    def diagRequested = System.getenv('EMBER_DIAG') == '1'
     buildTypes {
         release {
-            /* P1-8（2026-12-24 先生拍板：改用 release 变体 + 接受混淆）：
-             * 开启 R8 混淆 + 资源收缩。规则在 app/proguard-rules.pro（JNI/反射/运行时名字全部保住）。 */
+            buildConfigField 'boolean', 'DIAGNOSTICS', (diagRequested && System.getenv('EMBER_TEST') == '1').toString()
+            /* 开启 R8 混淆 + 资源收缩。规则在 app/proguard-rules.pro（JNI/反射/运行时名字全部保住）。 */
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -95,6 +96,7 @@ android {
          * 这里显式把调试变体的 C 优化旗标覆盖成 -O3，同时保留符号（-g）方便看栈。
          */
         debug {
+            buildConfigField 'boolean', 'DIAGNOSTICS', diagRequested.toString()
             /* 测试版标志：关于框显示 1.5.2-test-v{versionCode}。 */
             buildConfigField 'String', 'BUILD_RELEASE', '"0"'
             // 给 CMake 传 Release 的优化级别，但 Debug 变体仍保留调试符号与可调试标记。
@@ -134,7 +136,7 @@ dependencies {
     implementation 'androidx.compose.ui:ui'
     implementation 'androidx.compose.ui:ui-viewbinding'
     implementation 'androidx.compose.material3:material3'
-    /* 🔴 2026-12-19 移除 `material-icons-extended`（先生要求「精简、去臃肿」）。
+    /* 不依赖 `material-icons-extended`（保持精简）。
      *
      * 这个库包含**上千个矢量图标类**，编译后进 dex 约 10 MB 以上，
      * 而本工程源码里 `Icons.` 一次都没用到 —— 全部图标都是自己画的：

@@ -96,11 +96,10 @@ class TvRenderer(private val assets: AssetManager) {
     /**
      * 最终上屏是否平滑（抗锯齿）—— 对应 Web 版 tvRenderer.ts 的 `smoothOutput`。
      *
-     * 🔴 2026-12-23 先生：「安卓版 3d 电视模式画面没有抗锯齿，而 web 版有，给安卓版也加上」。
-     * 根因：Web 端 App.tsx 里 `const smooth = true`（默认开平滑），
+     * Web 端 App.tsx 里 `const smooth = true`（默认开平滑），
      * EmulatorCanvas 调 `glRenderer.setSmooth(smooth)` → `smoothOutput = true` →
      * passScreen 采样 stretchFbo、passCombine 采样 tvFbo 时都用 GL_LINEAR；
-     * 安卓这边这两处**写死成了 GL_NEAREST**，所以 3D 模式放大后有锯齿 / 硬边。
+     * 安卓这两处若**写死成 GL_NEAREST**，3D 模式放大后就有锯齿 / 硬边。
      *
      * 默认 true 与 Web 的 smooth=true 对齐；设为 false 可回到 NEAREST（保留硬边）。
      */
@@ -114,16 +113,13 @@ class TvRenderer(private val assets: AssetManager) {
     /**
      * 设置屏幕配色（0=彩色 / 1=绿色磷光 / 2=灰白）。
      *
-     * 🔴 2026-12-19 先生指出「画面色彩在 3d 模式不生效」，根因就在这里：
-     * `screenColorMode` 声明成 0f 之后**从来没有被赋值过** ——
-     * 声明时写了「照 es2.cpp / displayEffects.ts」，draw() 里也老老实实
-     * `glUniform1f(u_colorMode, screenColorMode)` 提交了，但这个变量永远是 0。
-     * 于是 3D 模式不论界面上选绿屏还是黑白，着色器拿到的都是「彩色」，
-     * 看起来就是「色彩开关没反应」。
+     * `screenColorMode` 必须由 setScreenColorMode 赋值：
+     * draw() 里虽然老老实实 `glUniform1f(u_colorMode, screenColorMode)` 提交，
+     * 但这个变量若永远停在声明时的 0f，3D 模式不论选绿屏还是黑白，
+     * 着色器拿到的都是「彩色」—— 看起来就是「色彩开关没反应」。
      *
-     * 2D 路径没这个问题 —— EmulatorSurfaceView.colorMode 的 setter 直接换
-     * ColorMatrix，所以同一个开关在 2D 下是好的，只在 3D 下失灵，
-     * 这也正是「只在 3D 模式不生效」的原因。
+     * 2D 路径不走这里 —— EmulatorSurfaceView.colorMode 的 setter 直接换
+     * ColorMatrix，所以同一个开关在 2D 下是好的，只在 3D 下会失灵。
      *
      * 编码必须跟 Web 版 screenColorCode 完全一致（color:0 / green:1 / gray:2），
      * 界面传下来的 Int 直接当 float 用，不做任何重映射。
@@ -191,11 +187,9 @@ class TvRenderer(private val assets: AssetManager) {
     fun init(): Boolean {
         initError = null
 
-        /* 🔴 失败时把 **驱动返回的真实编译日志** 一起带出去。
-         *
-         * 之前只写 "sharpen 着色器加载失败"，看不到 GLSL 到底哪一行不合法，
-         * 只能靠猜 —— 猜错一次就白等先生一次实机测试。
-         * 现在 GlProgram.lastError 里存了带行号的源码 + 原始 log，
+        /* 失败时把 **驱动返回的真实编译日志** 一起带出去：
+         * 只写 "sharpen 着色器加载失败" 看不到 GLSL 到底哪一行不合法，只能靠猜。
+         * GlProgram.lastError 里存了带行号的源码 + 原始 log，
          * 直接显示在界面状态条上，一次定位。 */
         sharpenProg = GlProgram.loadFromAssets(assets, "sharpen")
             ?: return fail("sharpen: ${GlProgram.lastError ?: "读取着色器文件失败"}")
@@ -277,7 +271,6 @@ class TvRenderer(private val assets: AssetManager) {
         buildMvp()
 
         ready = true
-        Log.i(TAG, "TV 渲染器初始化完成：$screenW x $screenH")
         return true
     }
 
@@ -407,9 +400,8 @@ class TvRenderer(private val assets: AssetManager) {
      *   ① buildMvp 里的投影 aspect
      *   ② 视口 letterbox 的宽高比（见 updateViewport）
      *
-     * 🔴 这是「画面溢出 / 外壳下方画不完整」的根因。
-     * 安卓侧原先用 canvasW/canvasH（Surface 实际尺寸，实测 1168×993 = 1.176），
-     * 而 Web 版 3D 模式用的是固定 1.1241。1.176 比 1.1241 宽 4.6%，
+     * 若用 canvasW/canvasH（Surface 实际尺寸，实测 1168×993 = 1.176）当比例，
+     * 而 Web 版 3D 模式用的是固定 1.1241：1.176 比 1.1241 宽 4.6%，
      * 投影按更宽的比例算 → 电视机被横向拉伸变形，
      * 纵向可容纳的高度变小 → 外壳下方超出视口被裁掉。
      *
@@ -435,7 +427,7 @@ class TvRenderer(private val assets: AssetManager) {
      * 来源（实测反算，不是估的）：
      *   · 外壳最宽顶点 x = ±1.0361，位于 z = +0.0495 → zc = 2.5-0.0495 = 2.4505
      *   · 当前投影下该点落在 NDC ±0.99201 ⇒ 两侧共差 0.8%
-     *   · 1168px × 0.8% ≈ 4.7px，正是先生实测的「侧留 4.7px」
+     *   · 1168px × 0.8% ≈ 4.7px，即实测的「侧留 4.7px」
      *
      * 1 / 0.99201 = 1.00805，横向只放大 0.805%。
      * 这个量级肉眼不可辨，但能把两侧那条缝收掉。
@@ -516,21 +508,18 @@ class TvRenderer(private val assets: AssetManager) {
     /**
      * 计算绘制视口。
      *
-     * 🔴 2026-12-18 按 Web 版思路重写（先生反馈「左右还是有溢出」）。
-     *
      * Web 版的链路是：
      *   ① fitViewport 把 **canvas 本身**缩成网格比例 1.1241；
      *   ② 投影 aspect = canvas.width/canvas.height（即 1.1241）；
      *   ③ viewport 铺满整个 canvas —— 不存在 letterbox，两侧不会有第二条边。
      *
      * 安卓这边 Surface 尺寸是外部（Compose 容器）给的，不可能像 canvas 那样
-     * 想多高就多高。原来的做法是「在 Surface 里挖一块 1.1241 的区域居中」，
-     * 于 1168×993 下算出 1116×993，左右各留 26px。
+     * 想多高就多高。若在 Surface 里挖一块 1.1241 的区域居中，
+     * 于 1168×993 下算出 1116×993、左右各留 26px ——
      * 而 passCombine 的清屏色是**纯黑**、容器背景却是 0xFF12171D（深灰蓝），
-     * 两种不同颜色并排夹在电视两侧 —— 视觉上就是「电视边上有条异色缝、
-     * 看着像没贴合或溢出了」。
+     * 两种不同颜色并排夹在电视两侧，视觉上就是「电视边上有条异色缝」。
      *
-     * 现在改成：**viewport 尽量铺满 Surface**（只保留比例失真容差），
+     * 所以 **viewport 尽量铺满 Surface**（只保留比例失真容差），
      * 投影 aspect 跟着实际视口比例走。这样两侧不再有异色条，
      * 与 Web 版「铺满」的观感一致。
      *
@@ -563,14 +552,14 @@ class TvRenderer(private val assets: AssetManager) {
         /* 投影 aspect 取**实际视口比例**，照 Web 版 buildMvp：
          *   const aspect = canvas.width / Math.max(1, canvas.height);
          *
-         * 之前写死 tvAspect 常量，而视口是取整过的（1116/993=1.1239 ≠ 1.1241），
+         * 不能写死 tvAspect 常量：视口是取整过的（1116/993=1.1239 ≠ 1.1241），
          * 投影与视口比例不同源，几何边界就不落在视口边界上 ——
          * 差一点点也会让两侧留出不均匀的边。
-         * 现在两者同源：视口铺满时 aspect 就是 Surface 比例，天然贴合。 */
+         * 两者同源：视口铺满时 aspect 就是 Surface 比例，天然贴合。 */
         val vp = computeViewport()
         val aspect = vp[2].toFloat() / maxOf(1, vp[3])
 
-        /* 🔴 2026-12-18 修「左右还有一条缝」（先生实测数据确认）：
+        /* 「左右还有一条缝」的成因：
          *
          * 实测：画布 1168×1039(1.1242)，视口铺满，电视只占 99.2%，两侧各留 4.7px。
          *
@@ -652,9 +641,8 @@ class TvRenderer(private val assets: AssetManager) {
         GLES20.glUniform1f(p.uniform("u_colorMode"), screenColorMode)
         /* CRT 关机动画：四个参数按当前时刻算（照搬 Web 版 tvRenderer.ts:1982-1993）。
          *
-         * 🔴 注意默认值：正常显示时是 [phase=0, collapse=1, width=1, glow=0]，
-         * **collapse 和 width 必须是 1，不是 0**。
-         * 之前的代码四个全写 0，即使开启动画也会把画面压成一个点看不见。
+         * 注意默认值：正常显示时是 [phase=0, collapse=1, width=1, glow=0]，
+         * **collapse 和 width 必须是 1，不是 0**（四个全写 0 会把画面压成一个点看不见）。
          * 依据 Web 版 computeCrtParams 第 1769 行：`if (crtOffStart === null)
          * return [0, 1, 1, 0];` —— 没在播动画时返回的就是 1/1。 */
         val crt = computeCrtParams(SystemClock.uptimeMillis())
@@ -809,8 +797,8 @@ class TvRenderer(private val assets: AssetManager) {
      * 刻度方向：音量 0 → 8 点、50 → 12 点、100 → 4 点。
      * 着色器里 kdir = (sin θ, -cos θ)；+π 上下颠倒、取反左右镜像。
      *
-     * 之前我按「-135°..+135°」线性映射写的，是照接口注释猜的，
-     * 与真实实现不符 —— 真实公式绕了 240°→120° 再补 +π，直接照抄才对得上刻度。
+     * 角度不能按「-135°..+135°」线性映射（那是照接口注释猜的，与真实实现不符）
+     * —— 真实公式绕了 240°→120° 再补 +π，直接照抄才对得上刻度。
      */
     fun setVolume(volume01: Float) {
         val v = volume01.coerceIn(0f, 1f)
@@ -874,20 +862,18 @@ class TvRenderer(private val assets: AssetManager) {
     private fun passCombine() {
         val p = combineProg ?: return
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        /* 🔴 视口按 TV_ASPECT 居中 letterbox，不再铺满整个 Surface。
+        /* 视口由 computeViewport 决定（容器比例正确时铺满 Surface，
+         * 比例差得远时按 TV_ASPECT 居中 letterbox）。
          *
-         * 之前是 glViewport(0,0,canvasW,canvasH)：Surface 的实际尺寸比例
+         * 若直接用 glViewport(0,0,canvasW,canvasH)：Surface 的实际尺寸比例
          * （1168×993=1.176）与网格比例（1.1241）不一致，网格投影到
          * 铺满的画面上就会被横向拉伸，纵向也多出/缺一截 ——
          * 表现就是「画面溢出、外壳下方画不完整」。
-         *
-         * 现在只在实际比例正确的中间区域绘制，两侧/上下留黑边。
          * 与 Web 版 fitViewport 先按宽撑满、超了再按高撑满的算法一致。 */
-        /* 🔴 先把整个 Surface 清成不透明黑，再在中间区域画电视。
+        /* 先把整个 Surface 清成不透明黑，再在中间区域画电视。
          *
          * letterbox 那两条边（左右或上下）不会被子网格覆盖，
          * 若不先清，就会显示上一帧残留的像素 —— 看着像画面"拖尾"。
-         * 清成全黑与 CRT 熄灭后的底色一致，视觉上就是正常的黑边。
          *
          * 注意必须在设置 viewport **之前**用全屏 viewport 清，
          * 否则 scissor/clear 只会作用在中间那一小块。 */

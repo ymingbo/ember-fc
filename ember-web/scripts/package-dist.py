@@ -7,7 +7,7 @@
 #   默认输出到项目根的 dist-packages/ 目录，文件名带版本号。
 #   版本号从 web/src/App.tsx 读，不手写，避免包名和界面显示的版本对不上。
 #
-#   **两套号分工（2026-12-11 先生定，方案 B）**：
+#   **两套号分工（方案 B）**：
 #     开发/测试包（默认）   EmberFC-web-v{RELEASE_VERSION}-test-w{WORK_VERSION}[-{suffix}].zip
 #                           例：EmberFC-web-v1.5.1-test-w3.17.40-full.zip
 #                           带上工作区号，才分得清是第几个测试版。
@@ -15,11 +15,11 @@
 #                           例：EmberFC-web-v1.5.1.zip
 #                           只在真正推仓库 / 发 Release 时用。
 #
-#   🔴 命名规范（2026-12-22 先生明确统一，工作区发送用）：
+#   命名规范（工作区发送用）：
 #     正式包  EmberFC-web-v{版本号}.zip
 #     测试包  EmberFC-web-v{版本号}-test-w{开发版本号}[-{suffix}].zip
 #     suffix 只有 full（带 ROM）/ dist（覆盖更新）两种，默认 full。
-#     **这套命名只用于工作区打包发给先生**；发布到仓库的格式不变，
+#     **这套命名只用于工作区打包；发布到仓库的格式不变，
 #     仍走 publish_submit.py 的既有发布标准。
 #
 #   两种打包模式：
@@ -104,9 +104,9 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     version = read_release_version()
-    # 开发/测试包带上工作区号，否则各版测试包全叫同一个名字，分不清是第几个（先生 2026-12-11 定）
+    # 开发/测试包带上工作区号，否则各版测试包全叫同一个名字，分不清是第几个
     #
-    # 🔴 命名规范（2026-12-22 先生明确统一）：
+    # 命名规范：
     #   正式包  EmberFC-web-v{版本号}.zip
     #   测试包  EmberFC-web-v{版本号}-test-w{开发版本号}-{suffix}.zip
     #   suffix = full（带 ROM）/ dist（覆盖更新），只在测试包名里体现；

@@ -3,13 +3,14 @@ import { SoftwareDiskDialog } from './components/SoftwareDiskDialog';
 import { NetworkModem } from './components/NetworkModem';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEmulator } from './hooks/useEmulator';
-import { EmulatorCanvas } from './components/EmulatorCanvas';
+import { EmulatorCanvas, type EmulatorCanvasHandle } from './components/EmulatorCanvas';
 import { renderModeLabels, screenColors, type RenderMode, type ScreenColor } from './render/displayEffects';
 import { KeyboardController } from './components/KeyboardController';
 import { OnScreenController } from './components/OnScreenController';
 import { PeripheralPanel } from './components/PeripheralPanel';
 import { VirtualKeyboard, type VirtualKeyboardHandle } from './components/VirtualKeyboard';
 import { AboutDialog } from './components/AboutDialog';
+import { SlideSelect } from './components/SlideSelect';
 import { uiSfx, setUiSfxMuted } from './audio/uiSfx';
 import { Fader, Lever, Seg } from './components/RetroControls';
 
@@ -117,7 +118,7 @@ function useViewportHeight(): boolean {
    用来区分「给用户测的第几版」，与仓库 tag 互不干扰。 */
 
 /** 对外发布版本号 —— 跟 git tag 一致，界面显示的就是这个。只在推仓库时改。 */
-const RELEASE_VERSION: string = '1.5.3';
+const RELEASE_VERSION: string = '1.5.4';
 
 /** 工作区迭代号 —— 每次打包给用户测就 +1。不显示在界面上。
     导出是为了让打包脚本（package.py）能读出来写进使用说明，
@@ -125,7 +126,7 @@ const RELEASE_VERSION: string = '1.5.3';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.17.56';
+export const WORK_VERSION: string = '3.17.72';
 
 /**
  * 关于框里显示的版本串（先生 2026-12-22 定）。
@@ -634,6 +635,8 @@ export default function App() {
      所以用 ResizeObserver 跟画面区和内容区，窗口尺寸/方向变了也重算。 */
   const panelBodyRef = useRef<HTMLDivElement | null>(null);
   const screenAreaRef = useRef<HTMLElement | null>(null);
+  /* 顶栏全屏按钮要调 EmulatorCanvas 的 captureMouse —— 与「锁定 Esc 后点画面」同一条流程。 */
+  const canvasHandleRef = useRef<EmulatorCanvasHandle | null>(null);
   useEffect(() => {
     const area = screenAreaRef.current;
     const body = panelBodyRef.current;
@@ -1199,9 +1202,11 @@ export default function App() {
                    那里离手指近、且不承担「整栏开关」的职责，两者各管一件事。 */
                 const next = !showVirtualKeyboard;
                 setShowVirtualKeyboard(next);
-                /* 开栏时顺手唤起输入法（用户此刻多半要打字）；
-                   关栏时一并归零，避免下次开栏残留「以为已经唤起」的错状态。 */
-                setImeOpen(next);
+                /* 顶栏按钮**只管功能键栏出不出现**，不碰系统输入法：
+                   开栏时只亮出快捷键盘栏，系统触摸键盘要等用户点
+                   快捷键栏最右边那颗 ⌨ 键才唤出（那颗键走 imeOpen）。
+                   关栏时连 imeOpen 一起归零，避免下次开栏残留「以为已经唤起」。 */
+                if (!next) setImeOpen(false);
               }}
             >
               <span className="lbl-full">
@@ -1273,6 +1278,36 @@ export default function App() {
                 <circle cx="10" cy="8.5" r="0.8" fill="currentColor" />
               </svg>
           </button>
+          {/* 全屏：等同于「锁定 Esc 后点击画面」的捕获效果 —— 进入指针捕获并全屏，
+              退出走单击鼠标中键（或 Esc，浏览器允许时）。 */}
+          <button
+            type="button"
+            className={`topbar-fullscreen ${mouseCaptured ? 'on' : ''}`}
+            title={mouseCaptured ? '退出全屏捕获' : '全屏捕获画面'}
+            aria-pressed={mouseCaptured}
+            onClick={() => {
+              /* 全屏按钮自带「全屏状态锁定 ESC」：先把开关勾上，再走强制全屏捕获
+                 （capture(true) 兜住 state 更新前的闭包旧值，确保当场就进全屏）。 */
+              if (!escLockOn) toggleEscLock(true);
+              canvasHandleRef.current?.capture(true);
+            }}
+          >
+            <span className="lbl-full">
+              <svg className="lbl-glyph" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M2.2 6V3.4c0-.6.5-1.1 1.1-1.1H6M10 2.3h2.7c.6 0 1.1.5 1.1 1.1V6M13.8 10v2.6c0 .6-.5 1.1-1.1 1.1H10M6 13.7H3.3c-.6 0-1.1-.5-1.1-1.1V10"
+                  fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"
+                />
+              </svg>
+              全屏
+            </span>
+            <svg className="lbl-icon topbar-glyph" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M2.2 6V3.4c0-.6.5-1.1 1.1-1.1H6M10 2.3h2.7c.6 0 1.1.5 1.1 1.1V6M13.8 10v2.6c0 .6-.5 1.1-1.1 1.1H10M6 13.7H3.3c-.6 0-1.1-.5-1.1-1.1V10"
+                fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"
+              />
+            </svg>
+          </button>
           <button
             type="button"
             className="topbar-about"
@@ -1307,6 +1342,7 @@ export default function App() {
       <main className="stage">
         <section id="screen-area" className="screen-area" ref={screenAreaRef}>
           <EmulatorCanvas
+            ref={canvasHandleRef}
             getFramebuffer={getFramebuffer}
             width={256}
             height={240}
@@ -1352,15 +1388,14 @@ export default function App() {
           <div className={`panel-category ${panelCategory === 'control' ? 'is-active' : ''}`} data-category="control">
             <div className="panel">
               <h3 className="panel-title">渲染</h3>
-              <div className="panel-row">
-                <select className="periph-select" aria-label="画面渲染模式" value={renderMode}
-                  onChange={(event) => {
-                    const next = event.currentTarget.value as RenderMode;
+              <div className="panel-row render-mode-row">
+                <SlideSelect className="periph-select" ariaLabel="画面渲染模式" value={renderMode}
+                  options={Object.entries(renderModeLabels).map(([key, label]) => ({ value: key, label }))}
+                  onChange={(value) => {
+                    const next = value as RenderMode;
                     setRenderMode(next);
                     storeDisplayPreference('ember-web.renderMode', next);
-                  }}>
-                  {Object.entries(renderModeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                </select>
+                  }} />
                 <button type="button" className={`btn color-cycle color-${screenColor}`}
                   aria-label="循环切换画面色彩" title="点击循环切换：彩色、绿屏、黑白"
                   onClick={() => {
@@ -1372,17 +1407,17 @@ export default function App() {
                   <span className="color-cycle-swatch" aria-hidden="true" />
                   {screenColors[screenColor]}
                 </button>
-              </div>
-              <div className="panel-row render-options">
                 <button type="button" className="btn btn-compact"
                   onClick={() => setFrameRateMode(frameRateMode === '60' ? 'native' : '60')}
                   title={frameRateMode === '60' ? '当前强制 60 Hz，点击恢复原生场频。' : '当前按机型原生场频运行，点击强制 60 Hz。'}>
                   {frameRateMode === '60' ? '强制 60 Hz' : '原生场频'}
                 </button>
+              </div>
+              <div className="panel-row render-options">
                 {state.hasMouse && !kbCapable && (
-                  <label className="switch" title={escLockOn ? '已开启锁定 Esc，点击关闭。' : '按 Esc 退出捕获，点击开启锁定。'}>
+                  <label className="switch" title={escLockOn ? '已开启全屏状态锁定 ESC，点击关闭。' : '按 Esc 退出捕获，点击开启全屏状态锁定 ESC。'}>
                     <input type="checkbox" checked={escLockOn} onChange={(event) => toggleEscLock(event.currentTarget.checked)} />
-                    锁定 Esc
+                    全屏状态锁定 ESC
                   </label>
                 )}
                 <button type="button" className="mini-btn render-shot"
@@ -1485,46 +1520,25 @@ export default function App() {
           <div className="panel">
             <h3 className="panel-title">机型/卡带</h3>
             <div className="machine-select-row">
-              <select
+              <SlideSelect
                 className="machine-select"
                 value={selectedMachine}
-                onChange={(e) => handleMachinePick(e.target.value)}
+                onChange={(value) => handleMachinePick(value)}
                 disabled={bootingId !== null}
-                aria-label="选择机型"
-              >
-                {/* 占位提示项。没有它，value 为空串时不匹配任何 option，
-                    浏览器会把 selectedIndex 归 0，初始状态看着像「已经选中了裕兴」。
-                    disabled 让用户展开列表后不能选回这一项 —— 它只是提示，不是选项。
-                    加载 ROM 后也留着，列表结构保持稳定，不会因为选了东西就少一行。 */}
-                <option value="" disabled>
-                  请选择机型或卡带
-                </option>
-                {/* 正在跑本地文件时，把实际文件名作为当前项放在分隔线上面。
-                    没有它，下拉框会一直显示上次选的内置机型名，与实际运行的
-                    ROM 完全对不上。用 optgroup 当分隔线：它本身就是一条带标题的
-                    分隔，标题写「本地 ROM」，下面挂的就是本机加载过的那张卡。
-                    没加载本地文件时这一组整个不渲染，分隔线也就不出现。 */}
-                {loadedFromLocal && state.romName && (
-                  <optgroup label="本地 ROM">
-                    <option value={OPTION_LOCAL_ROM}>{state.romName}</option>
-                  </optgroup>
-                )}
-                {/* 内置机型各品牌分组。标题加「内置 ·」前缀，和上面「本地 ROM」组
-                    形成明确对照 —— 否则两组标题看起来是平级的，读不出归属。
-                    optgroup 不能嵌套，所以没法再套一层「内置机型」总标题，
-                    只能靠每个分组标题都带前缀来表达。 */}
-                {machineGroups.map((g) => (
-                  <optgroup key={g} label={`内置 · ${g}`}>
-                    {machines
+                ariaLabel="选择机型"
+                options={[
+                  /* 占位提示项：value 为空串，disabled 让用户展开列表后不能选回它。 */
+                  { value: '', label: '请选择机型或卡带', disabled: true },
+                  ...(loadedFromLocal && state.romName
+                    ? [{ value: OPTION_LOCAL_ROM, label: state.romName, group: '本地 ROM' }]
+                    : []),
+                  ...machineGroups.flatMap((g) =>
+                    machines
                       .filter((m) => m.group === g)
-                      .map((m) => (
-                        <option key={m.file} value={m.file} title={m.desc}>
-                          {m.label}
-                        </option>
-                      ))}
-                  </optgroup>
-                ))}
-              </select>
+                      .map((m) => ({ value: m.file, label: m.label, group: `内置 · ${g}`, title: m.desc })),
+                  ),
+                ]}
+              />
               {/* 浏览本地 ROM 做成下拉框旁边的按钮：原先藏在选项列表底部，
                   用户要先展开、再滚到底才能找到，而且选中后还得退回原选项。 */}
               <button
@@ -1585,11 +1599,19 @@ export default function App() {
                 {slotList.map((slot) => (
                   <div className="slot-row" key={slot.slot}>
                     <span className="slot-no">槽 {slot.slot}</span>
-                    <select
+                    <SlideSelect
                       className="slot-select"
+                      ariaLabel={`槽 ${slot.slot} 插卡`}
                       value={slot.card ? (slot.card.kind === 'rom' ? `rom:${slot.card.file ?? ''}` : slot.card.card ?? '') : ''}
-                      onChange={(e) => {
-                        const value = e.target.value;
+                      options={[
+                        { value: '', label: '空' },
+                        ...slot.choices.map((choice) => ({
+                          value: choice.kind === 'rom' ? `rom:${choice.file ?? ''}` : choice.card ?? '',
+                          label: choice.name,
+                        })),
+                        ...(slot.acceptsRomCards ? [{ value: '__import__', label: '选择卡 ROM…' }] : []),
+                      ]}
+                      onChange={(value) => {
                         if (value === '') {
                           if (slot.card) handleRemoveCard(slot.slot);
                           return;
@@ -1607,19 +1629,7 @@ export default function App() {
                           if (choice) handleInsertCard(slot.slot, choice);
                         }
                       }}
-                      aria-label={`槽 ${slot.slot} 插卡`}
-                    >
-                      <option value="">空</option>
-                      {slot.choices.map((choice) => (
-                        <option
-                          key={choice.kind === 'rom' ? `rom:${choice.file}` : `builtin:${choice.card}`}
-                          value={choice.kind === 'rom' ? `rom:${choice.file ?? ''}` : choice.card ?? ''}
-                        >
-                          {choice.name}
-                        </option>
-                      ))}
-                      {slot.acceptsRomCards && <option value="__import__">选择卡 ROM…</option>}
-                    </select>
+                    />
                   </div>
                 ))}
               </div>

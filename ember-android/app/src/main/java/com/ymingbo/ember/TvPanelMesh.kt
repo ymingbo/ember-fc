@@ -1,6 +1,5 @@
 package com.ymingbo.ember
 
-import android.util.Log
 
 /**
  * 电视机底部控制面板的几何（移植自 Web 版 `tvPanelMesh.ts`，302 行）。
@@ -184,11 +183,6 @@ class TvPanelMesh(
             b.knobCenter = floatArrayOf(volX, rowY, faceZ)
 
             val m = b.build()
-            Log.i(
-                TAG,
-                "面板几何：${m.verts.size / 3} 顶点 / ${m.count / 3} 面 / " +
-                    "${m.controls.size} 个控件，Y范围 [${m.topY}, ${m.bottomY}]",
-            )
             return m
         }
     }

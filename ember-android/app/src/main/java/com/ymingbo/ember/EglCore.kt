@@ -41,13 +41,13 @@ class EglCore {
      * @param surfaceFormat Surface 的实际像素格式（Android PixelFormat 值，
      *   如 1=RGBA_8888 / 4=RGB_565）。传 0 表示未知，按官方默认 8/8/8/0 选。
      *
-     *   🔴 **必须传入**：这是 0x3003 的最后一环。
+     *   **必须传入**：这是 0x3003 的最后一环。
      *   Surface 是什么格式，EGL 就必须选对应格式的 config —— 两者不一致时
      *   eglCreateWindowSurface 会报 EGL_BAD_ALLOC（"分配不到资源"，
      *   本质是分配不到**与 Surface 格式匹配**的缓冲）。
      *
-     *   之前我们一直单方面要求 8888，而实测 config 拿到 vid=4（565），
-     *   两者打架。现在反过来：先问 Surface 要什么，再照着选。
+     *   不能单方面要求 8888（实测 config 可能拿到 vid=4 即 565，两者打架）：
+     *   先问 Surface 要什么，再照着选。
      *
      * 选 config 的做法照 AOSP GLSurfaceView 的 ComponentSizeChooser：
      *
@@ -61,14 +61,12 @@ class EglCore {
      *   ① 传 null 只问「有几个候选」  ② 按数量分配数组全取回来
      * 然后逐个**精确比对**位深，相等才采用。
      */
-    /* 🔴 2026-12-24 二手审查 P3-3：失败路径统一收口。
-     *
-     * 原来 initContext 在 eglInitialize 成功之后有多处 return false
+    /* 失败路径统一收口：initContext 在 eglInitialize 成功之后有多处失败
      * （无匹配 config / 第二步失败 / 无可配 window 的 config / eglCreateContext 失败），
-     * 都没 eglTerminate(display) —— 调用方重建一个新的 EglCore 重试时，每轮泄漏
-     * 一个已初始化的 EGLDisplay 引用。
+     * 若都不 eglTerminate(display)，调用方重建一个新的 EglCore 重试时，
+     * 每轮泄漏一个已初始化的 EGLDisplay 引用。
      *
-     * 现在统一走 fail(msg)：置 lastError、打日志、调 release() 把 display 收掉，再返 false。
+     * 所以统一走 fail(msg)：置 lastError、打日志、调 release() 把 display 收掉，再返 false。
      * 注意 eglGetDisplay 失败那一处 display 是 EGL_NO_DISPLAY，release() 对它无害。 */
     private fun fail(message: String): Boolean {
         Log.e(TAG, message)
@@ -90,26 +88,24 @@ class EglCore {
             return false   // 还没初始化成功，没有可 terminate 的东西
         }
 
-        /* 🔴 按 Surface 的实际格式决定要什么位深。
+        /* 按 Surface 的实际格式决定要什么位深：
+         * 写死 8/8/8/0 等于单方面宣布"Surface 一定是 8888"；但实测 config
+         * 选出来 vid=4（RGB_565），而 Surface 报 fmt=0x1 —— 两边对不上，
+         * eglCreateWindowSurface 分配不到匹配缓冲，报 EGL_BAD_ALLOC(0x3003)。
          *
-         * 这是这次的核心修正。之前这里写死 8/8/8/0，等于单方面宣布
-         * "Surface 一定是 8888"；但实测 config 选出来 vid=4（RGB_565），
-         * 而 Surface 报 fmt=0x1 —— 两边对不上，eglCreateWindowSurface
-         * 分配不到匹配缓冲，报 EGL_BAD_ALLOC(0x3003)。
-         *
-         * 现在反过来：先看 Surface 是什么，就照着要什么。
+         * 所以先看 Surface 是什么，就照着要什么。
          *   · Surface=RGBA_8888(1) / RGBX_8888(2) / RGB_888(3) → 要 8/8/8
          *   · Surface=RGB_565(4)                              → 要 5/6/5
          *   · 未知(0) → 按官方默认 8/8/8/0
          *
          * ALPHA 一律给 0（官方默认值）：Surface 侧不需要 alpha，
          * 要 alpha 反而是我们自己发明的额外限制，会把合格候选筛掉。 */
-        /* 🔴 2026-12-24 三改：**先按 8888 要，失败再退回 565，最后兜底任意 ES2**。
+        /* **先按 8888 要，失败再退回 565，最后兜底任意 ES2**。
          *
-         * 先生实测报错：「3D 失败: 无可用的 EGLConfig（目标 RGB=5/6/5）」。
-         * 也就是说这台设备的 Surface 被报成 RGB_565（fmt=4），而我们照着
-         * 「至少 5/6/5」去 eglChooseConfig，结果**一个候选都没有** ——
-         * 说明这台设备根本没有 565 的 config 可给（只有 8888 的）。
+         * 实测报错：「3D 失败: 无可用的 EGLConfig（目标 RGB=5/6/5）」——
+         * 那台设备的 Surface 被报成 RGB_565（fmt=4），照着
+         * 「至少 5/6/5」去 eglChooseConfig 却**一个候选都没有**，
+         * 说明设备根本没有 565 的 config 可给（只有 8888 的）。
          *
          * 按 EGL 规范「8≥5」本该能匹配上，但个别驱动的 eglChooseConfig
          * 对位深是精确比较的（或 ES2 bit 的组合限制），于是返回 0。
@@ -129,10 +125,6 @@ class EglCore {
         var picked: EGLConfig? = null
 
         for ((wantR, wantG, wantB) in wantList) {
-            Log.i(
-                TAG,
-                "initContext: surfaceFormat=$surfaceFormat → 尝试 RGB=$wantR/$wantG/$wantB alpha=0",
-            )
             val spec = intArrayOf(
                 EGL14.EGL_RED_SIZE, wantR,
                 EGL14.EGL_GREEN_SIZE, wantG,
@@ -157,7 +149,6 @@ class EglCore {
                 Log.w(TAG, "eglChooseConfig 第二步失败（RGB=$wantR/$wantG/$wantB）")
                 continue
             }
-            Log.i(TAG, "候选 config 共 $total 个（目标 RGB=$wantR/$wantG/$wantB）")
 
             /* 逐个核对：与官方 ComponentSizeChooser.chooseConfig 一致。
              * 额外要求 WINDOW_BIT —— 不支持 window 的 config 拿去
@@ -172,15 +163,10 @@ class EglCore {
                 val st = attrOf(c, EGL14.EGL_SURFACE_TYPE)
                 val vid = attrOf(c, EGL14.EGL_NATIVE_VISUAL_ID)
                 val hasWindow = (st and EGL14.EGL_WINDOW_BIT) != 0
-                Log.i(
-                    TAG,
-                    "候选 RGBA=$r/$g/$b/$a depth=$d window=$hasWindow vid=$vid",
-                )
                 if (r == wantR && g == wantG && b == wantB && a == 0 &&
                     d >= 0 && hasWindow
                 ) {
                     picked = c
-                    Log.i(TAG, "选中 config：RGBA=$r/$g/$b/$a vid=$vid（精确匹配 alpha=0）")
                     break
                 }
             }
@@ -198,8 +184,6 @@ class EglCore {
                         (st and EGL14.EGL_WINDOW_BIT) != 0
                     ) {
                         picked = c
-                        Log.i(TAG, "退回选中 config：RGBA=$r/$g/$b/$a " +
-                            "vid=${attrOf(c, EGL14.EGL_NATIVE_VISUAL_ID)}")
                         break
                     }
                 }
@@ -228,14 +212,6 @@ class EglCore {
                         val st = attrOf(c, EGL14.EGL_SURFACE_TYPE)
                         if ((st and EGL14.EGL_WINDOW_BIT) != 0) {
                             picked = c
-                            Log.i(
-                                TAG,
-                                "兜底选中 config：RGBA=${attrOf(c, EGL14.EGL_RED_SIZE)}/" +
-                                    "${attrOf(c, EGL14.EGL_GREEN_SIZE)}/" +
-                                    "${attrOf(c, EGL14.EGL_BLUE_SIZE)}/" +
-                                    "${attrOf(c, EGL14.EGL_ALPHA_SIZE)} " +
-                                    "vid=${attrOf(c, EGL14.EGL_NATIVE_VISUAL_ID)}",
-                            )
                             break
                         }
                     }
@@ -252,7 +228,6 @@ class EglCore {
         if (context == EGL14.EGL_NO_CONTEXT) {
             return fail("eglCreateContext 失败 0x${EGL14.eglGetError().toString(16)}")
         }
-        Log.i(TAG, "EGL 上下文创建成功，config=[${configDesc()}]")
         return true
     }
     /** 读某个 config 的单个属性，取不到返回 -1。 */
@@ -283,37 +258,26 @@ class EglCore {
         }
 
         releaseSurface()
-        /* 🔴 调用前清空 EGL 错误队列 —— releaseSurface 内部会往队列里塞错误码，
-         * 不清就会把上一次的旧错误误读成本次失败原因，导致错误码一直显示 0x3003
-         * 而实际原因早就变了。 */
+        /* 调用前清空 EGL 错误队列 —— releaseSurface 内部会往队列里塞错误码，
+         * 不清就会把上一次的旧错误误读成本次失败原因，
+         * 导致错误码一直显示 0x3003 而实际原因早就变了。 */
         EGL14.eglGetError()
 
-        /* 🔴 关键改动：建 window surface 用**和上下文同一个 config**，不再换 config。
-         *
-         * 之前兜底逻辑是「绑不上就换一个 config 再试」—— 这条路是错的。
+        /* 建 window surface 必须用**和上下文同一个 config**，不能换 config：
          * 换 config 后 surface 与 context 的 config 就不一致了，
          * eglMakeCurrent 会报 EGL_BAD_MATCH；某些驱动把这个错误
-         * 报成 EGL_BAD_ALLOC，于是日志里永远看到 0x3003，
-         * 让人误以为还在同一个问题上。
+         * 报成 EGL_BAD_ALLOC，于是日志里永远看到 0x3003。
          *
-         * 实测数据（先生 2026-12-18 提供）：
+         * 实测数据：
          *   surface=1168x993 attached=true shown=true changed=2 vid=4
          * Surface 尺寸、attach、可见性、回调全部正常 —— Surface 是健康的。
          * 既然 Surface 健康，就说明"拿不到 buffer"不是因为它不存在，
          * 而是**config 与 Surface 的像素格式不合**。
          *
-         * 正确做法：让 SurfaceView 的 format 与 config 完全对齐。
-         * 这一步由调用方（EmulatorSurfaceView）保证 —— 那里 setFormat 设的是
-         * RGBA_8888，所以这里挑 config 时也要挑 8888 的，且**必须带 alpha=8**，
+         * 所以 SurfaceView 的 format 与 config 必须完全对齐：
+         * 调用方（EmulatorSurfaceView）setFormat 设的是 RGBA_8888，
+         * 这里挑 config 时也要挑 8888 的，且**必须带 alpha=8**，
          * 否则 8/8/8/0 的 config 配 RGBA_8888 的 Surface 在部分驱动上不被接受。 */
-        /* 🔴 绑定前把「拿到的 Surface 到底是什么」全部打出来。
-         *
-         * 只看我们自己设的 format 变量没用 —— 那只是"我们想要的"，
-         * 系统实际给的是另一回事。这里直接问 EGL_SURFACE 和 Surface 本身。
-         *
-         * 重点看 surfaceFormat：它决定 Surface 的生产者队列按什么格式分配缓冲。
-         * 如果它是 4（RGB_565）而我们的 config 是 8888，eglCreateWindowSurface
-         * 就会因为"分配不到匹配的缓冲"失败 —— 这才是 0x3003 的实质。 */
         val attribs = intArrayOf(EGL14.EGL_NONE)
         eglSurface = EGL14.eglCreateWindowSurface(display, config, surface, attribs, 0)
         if (eglSurface == EGL14.EGL_NO_SURFACE) {
@@ -335,7 +299,6 @@ class EglCore {
         width = q[0]
         EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_HEIGHT, q, 0)
         height = q[0]
-        Log.i(TAG, "绑定成功 ${width}x$height")
         return true
     }
 
@@ -357,8 +320,8 @@ class EglCore {
     /**
      * 读出当前 config 对应的 EGL_NATIVE_VISUAL_ID。
      *
-     * 兜底重选 config 时之前是「猜 1 再猜 4」（RGBX_8888 / RGB_565），
-     * 但 Surface 已被我们定成 RGBA_8888，真实 visual id 未必是那两个 ——
+     * 兜底重选 config 时不能「猜 1 再猜 4」（RGBX_8888 / RGB_565）：
+     * Surface 已被定成 RGBA_8888，真实 visual id 未必是那两个 ——
      * 猜错就等于拿一个不兼容的 config 再撞一次 0x3003。直接问 EGL 最准。
      *
      * @return visual id，取不到返回 -1

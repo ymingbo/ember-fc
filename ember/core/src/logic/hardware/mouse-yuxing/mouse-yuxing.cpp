@@ -108,6 +108,10 @@ void MouseYuxing::syncFrame() {
     pendingY_ = 0;
   }
   frameButtons_ = buttons_;
+  /* 软件每帧轮询一次鼠标；清空移位寄存器让这一帧的读取从新包起始位对齐，
+     避免上一次读取中途失败后位流错位（上游同款收尾，移植时曾漏掉）。 */
+  count_ = 0;
+  position_ = 0;
 }
 
 void MouseYuxing::loadPacket() {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { MouseEventKind, MouseButtons } from '../types/ember';
 import { createTvRenderer, getLastTvError, type TvRenderer } from '../render/tvRenderer';
 import { renderModeLabels, tintPixels, type RenderMode, type ScreenColor } from '../render/displayEffects';
@@ -75,7 +75,14 @@ interface LockableKeyboard { lock?: (keys?: string[]) => void; unlock?: () => vo
 const keyboardApi = (): LockableKeyboard | undefined =>
   (navigator as Navigator & { keyboard?: LockableKeyboard }).keyboard;
 
-export function EmulatorCanvas({
+/** 顶栏等外部入口可调用的方法：按「点画面捕获」同一套流程进入捕获。
+ *  forceFullscreen=true 时无论「锁定 Esc」开关当前是否开启，都强制走全屏捕获
+ *  （顶栏全屏按钮用 —— 它会先把开关勾上，这里兜住 state 更新前的闭包旧值）。 */
+export interface EmulatorCanvasHandle {
+  capture: (forceFullscreen?: boolean) => void;
+}
+
+export const EmulatorCanvas = forwardRef<EmulatorCanvasHandle, EmulatorCanvasProps>(function EmulatorCanvas({
   getFramebuffer,
   width = 256,
   height = 240,
@@ -91,7 +98,7 @@ export function EmulatorCanvas({
   smooth = false,
   onPanelControl,
   panelVolume,
-}: EmulatorCanvasProps) {
+}, ref) {
   const renderPath = mode === 'webgl' || mode === 'canvas2d' ? mode : 'scanlines';
   const displayRef = useRef({ mode, screenColor });
   displayRef.current = { mode, screenColor };
@@ -343,11 +350,11 @@ export function EmulatorCanvas({
      Chromium 的 requestFullscreen 会消耗 transient activation，全屏先发起的话
      同一手势里紧接着的 requestPointerLock 会报「A user gesture is required」，
      结果全屏了却没捕获。反过来指针锁先拿手势，全屏紧随其后就能双双成功。 */
-  const captureMouse = useCallback(() => {
+  const captureMouse = useCallback((forceFullscreen = false) => {
     const canvas = canvasRef.current;
     if (!canvas || !mouseEnabled) return;
-    /* 开关关闭：只捕获指针，不进全屏 —— Esc 由浏览器退出（传统行为）。 */
-    if (!lockEscapeOnCapture) {
+    /* 开关关闭且非强制：只捕获指针，不进全屏 —— Esc 由浏览器退出（传统行为）。 */
+    if (!lockEscapeOnCapture && !forceFullscreen) {
       try {
         const r = (canvas.requestPointerLock as (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void)({ unadjustedMovement: true });
         if (r && typeof (r as Promise<void>).catch === 'function') {
@@ -369,9 +376,7 @@ export function EmulatorCanvas({
       try {
         if (!document.fullscreenElement && typeof canvas.requestFullscreen === 'function') {
           const fs = canvas.requestFullscreen() as unknown as Promise<void> | undefined;
-          if (fs && typeof fs.catch === 'function') fs.catch((err) => {
-            if (import.meta.env.DEV) console.warn('[capture] fullscreen 被拒：', err?.message ?? err);
-          });
+          if (fs && typeof fs.catch === 'function') fs.catch(() => {});
         }
       } catch { /* 全屏失败就退化：Esc 仍按浏览器默认行为 */
       }
@@ -402,6 +407,9 @@ export function EmulatorCanvas({
       /* lock 调用本身抛异常：不进全屏，保持未捕获态 */
     }
   }, [mouseEnabled, lockEscapeOnCapture]);
+
+  /* 供顶栏全屏按钮调用：与「锁定 Esc 后点击画面」走同一条 captureMouse 流程。 */
+  useImperativeHandle(ref, () => ({ capture: (forceFullscreen?: boolean) => captureMouse(forceFullscreen) }), [captureMouse]);
 
   /** 退出捕获（双击右键走这里）：解除 Esc 锁定、退出指针捕获、退出全屏。
      releasingRef 标记「主动退出」，pointerlockchange 里据此区分
@@ -1270,4 +1278,4 @@ export function EmulatorCanvas({
       )}
     </>
   );
-}
+});

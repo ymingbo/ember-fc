@@ -13,8 +13,8 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$PROJECT_ROOT/.." && pwd)"
 
 # 加载 Emscripten 工具链环境。
-# 之前这个脚本靠调用方先 source env.sh，否则 build-wasm.sh 报「找不到 emcmake」
-# 且整条构建链断掉（2026-12-22 隔离测试从零构建时实测）。
+# 脚本要自己拉环境：靠调用方先 source env.sh 的话，build-wasm.sh 会报「找不到 emcmake」，
+# 整条构建链断掉。
 # env.sh 用 bash 语法（本机默认 shell 是 dash），所以用 bash 显式加载。
 if ! command -v emcmake >/dev/null 2>&1; then
   if [ -f "$REPO_ROOT/env.sh" ]; then
@@ -45,7 +45,7 @@ cd "$PROJECT_ROOT/web"
 
 # 依赖安装：必须显式带上 devDependencies。
 # 本机 NODE_ENV=production，npm 会默认 omit=dev —— 那样装出来的 node_modules
-# 缺 vite/typescript，`npm run build` 直接报 "tsc: not found"（2026-12-22 隔离测试实测）。
+# 缺 vite/typescript，`npm run build` 直接报 "tsc: not found"。
 # 只看 node_modules 目录是否存在也不够：目录在但内容不全时不会重装。
 if [ ! -x "node_modules/.bin/tsc" ] || [ ! -x "node_modules/.bin/vite" ]; then
   echo "安装依赖（含 devDependencies）..."
@@ -54,7 +54,7 @@ fi
 
 echo "构建前端..."
 # 构建本身要 NODE_ENV=production，否则 Vite 不做 tree-shaking/minify，
-# 产物会从 ~355KB 膨胀到 ~596KB（2026-12-22 实测）。
+# 产物会从 ~355KB 膨胀到 ~596KB。
 # 所以这里与上面的安装分开设：装依赖用 development，构建用 production。
 #
 # EMBER_RELEASE=1 时 vite.config.ts 注入 __EMBER_RELEASE__='1'，

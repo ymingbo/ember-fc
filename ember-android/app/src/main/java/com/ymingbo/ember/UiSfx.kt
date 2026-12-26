@@ -12,14 +12,13 @@ package com.ymingbo.ember
  *   paper()  纸张：连响四下噪声                     ← 打印、软盘弹出
  *   deny()   拒绝：180→90Hz 锯齿波 160ms            ← 操作不可用
  *
- * 独立一个类、整套播放自己管（2026-12-22 v136 先生指示）：
+ * 独立一个类、整套播放自己管：
  *   · Web 版 uiSfx 是合成音，PeripheralSound 播的是 mechanical.wav 剪辑，素材不同；
  *   · 自己一个 SoundPool，不与软驱/打印机/磁带挤同一个 executor（否则声音迟到、
  *     听感时有时无）；外设音效怎么改都不会波及按钮音。
  *
- * ⚠️ 2026-12-22 v141 起用系统 SoundPool 播放。
- *   根因：原 AudioAttributes 的 usage 通道选错 —— `USAGE_GAME` 在这台手机上不出声，
- *   换成 `USAGE_ASSISTANCE_SONIFICATION`（系统提示音通道）就正常且完全同步。
+ * ⚠️ 用系统 SoundPool 播放，且 usage 必须是 `USAGE_ASSISTANCE_SONIFICATION`
+ *   （系统提示音通道），不能用 `USAGE_GAME` —— 后者在这台手机上不出声。
  *   ⇒ 教训：日志全正常但听不到，先查 usage 通道，别先怀疑数据或时序。
  *   合成 PCM 写成 16-bit 单声道 WAV 存 cacheDir，SoundPool.load → play(id)。
  *
@@ -57,7 +56,7 @@ class UiSfx(context: Context) {
     /** 采样率取 24000，与 PeripheralSound 一致，少一套参数。 */
     private val sampleRate = 24000
 
-    /** 播放音量（左右声道）。先生嫌大一路调小：1f → 0.3f(v143) → 0.14f(v146)。 */
+    /** 播放音量（左右声道）。取值 0.14f，再大就嫌吵。 */
     private val PLAY_VOLUME = 0.14f
 
     /* ---------------- 播放（系统 SoundPool 通路，完全不碰 PeripheralSound） ---------------- */
@@ -262,10 +261,8 @@ class UiSfx(context: Context) {
                 }
                 // 包络：起音 2ms 线性升到 gain，之后指数衰减到 ~0（Web 版指数 ramp 到 0.0001）
                 /* 包络：起音 1.5ms 线性升到满幅，之后指数衰减。
-                   原来写的 exp(-5.0*p) 在 p=1 时只剩 0.0067（-43dB），
-                   再乘 gain 就小到听不见 —— 2026-12-22 先生反馈「完全没有音效」，
-                   这是其中一个原因。改成 exp(-3.2*p)：收尾仍有 -28dB，
-                   既听得到「哒」的一声，又不是硬切断。 */
+                   不能取 exp(-5.0*p)：p=1 时只剩 0.0067（-43dB），再乘 gain 就小到听不见。
+                   取 exp(-3.2*p)：收尾仍有 -28dB，既听得到「哒」的一声，又不是硬切断。 */
                 val attack = min(1.0, t / 0.0015)
                 val decay = exp(-3.2 * p) * (1.0 - p * 0.10)
                 out[i] += v * e.gain * attack * decay
@@ -323,7 +320,6 @@ class UiSfx(context: Context) {
     /** 调试日志（只在 logcat 里看）。 */
     private fun log(msg: String) {
         try {
-            android.util.Log.d(TAG, msg)
         } catch (_: Throwable) {}
     }
 
