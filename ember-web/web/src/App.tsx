@@ -126,7 +126,7 @@ const RELEASE_VERSION: string = '1.5.4';
 
     沿用原开发工作区那条线（2.53.x → 2.59.0）的编号格式，不从 1.0.x 重起，
     这样内部迭代的历史是连续的，不会出现两套号对不上。 */
-export const WORK_VERSION: string = '3.17.72';
+export const WORK_VERSION: string = '3.17.73';
 
 /**
  * 关于框里显示的版本串（先生 2026-12-22 定）。
@@ -625,76 +625,37 @@ export default function App() {
     return () => ro.disconnect();
   }, []);
 
-  /* 面板展开高度的自适应上限。
-
-     量出「电视机下沿 → 抽屉容器底边」之间的空隙：
-       · 空隙宽裕 → 面板只长到空隙里，不遮住电视机
-       · 空隙紧张（宽屏横屏、画面很高）→ 不设限，按老逻辑向上覆盖画面
-
-     判断必须在布局完成、面板内容渲染之后做 —— 面板高度取决于机型外设项数，
-     所以用 ResizeObserver 跟画面区和内容区，窗口尺寸/方向变了也重算。 */
-  const panelBodyRef = useRef<HTMLDivElement | null>(null);
   const screenAreaRef = useRef<HTMLElement | null>(null);
   /* 顶栏全屏按钮要调 EmulatorCanvas 的 captureMouse —— 与「锁定 Esc 后点画面」同一条流程。 */
   const canvasHandleRef = useRef<EmulatorCanvasHandle | null>(null);
   useEffect(() => {
     const area = screenAreaRef.current;
-    const body = panelBodyRef.current;
-    if (!area || !body) return;
+    const drawer = document.querySelector<HTMLElement>('.drawer');
+    const canvas = area?.querySelector('canvas');
+    if (!area || !drawer || !canvas) return;
 
-    /* 一行约 44px（面板里最小的按钮/开关行）。不到 3 行说明空隙太小，
-       硬塞进去只会挤成一坨，不如让它盖住画面。 */
-    const MIN_USEFUL = 44 * 3;
-
+    // 面板自身已受 flex 约束，不能用它的滚动高度反推可用空间。
+    // 标签栏和首排控件放不下时，允许面板向上覆盖画面。
+    const minUseful = 180;
+    const root = document.documentElement;
     const apply = () => {
-      const canvas = area.querySelector('canvas');
-      /* 下边界取抽屉容器的底边 —— 它已经让开了底栏栈 + 8px 缝，
-         就是面板展开后能到的最低位。
-         以前这里量的是 .drawer-handle（独立把手条）的 top；
-         把手删掉、入口挪进底栏之后，那个元素不存在了，
-         再按它取几何会拿到 null 直接 return，导致 panelMode 一次都没被设置过 ——
-         表现就是「面板明明盖住画面却不自动收起」。 */
-      const drawerEl = document.querySelector('.drawer');
-      if (!canvas || !drawerEl) return;
-
-      const cRect = canvas.getBoundingClientRect();
-      const dRect = drawerEl.getBoundingClientRect();
-
-      /* 画面下沿 → 抽屉容器底边，就是可以安全占用的空隙 */
-      const gap = dRect.bottom - cRect.bottom;
-      /* 面板内容自然高度，上限仍是 62vh */
-      const need = Math.min(body.scrollHeight, Math.round(window.innerHeight * 0.62));
-
-      if (gap >= MIN_USEFUL) {
-        /* 空隙宽裕：面板最多长到空隙那么高，不碰画面 */
-        const limit = Math.min(gap, need);
-        document.documentElement.style.setProperty('--panel-max-h', Math.floor(limit) + 'px');
-        document.documentElement.dataset.panelMode = 'gap';
+      const gap = Math.floor(drawer.getBoundingClientRect().bottom - canvas.getBoundingClientRect().bottom);
+      if (getComputedStyle(drawer).position !== 'fixed') {
+        root.style.removeProperty('--panel-max-h');
+        delete root.dataset.panelMode;
+      } else if (gap >= minUseful) {
+        root.style.setProperty('--panel-max-h', `${gap}px`);
+        root.dataset.panelMode = 'gap';
       } else {
-        /* 空隙紧张：撤掉限制，CSS 退回 62vh，允许向上覆盖画面 */
-        document.documentElement.style.removeProperty('--panel-max-h');
-        document.documentElement.dataset.panelMode = 'overlay';
-      }
-
-      /* 上面那套「空隙 vs 需求」只决定**面板能长多高**，不等于面板真的没盖住画面。
-         面板实际的底边不是抽屉容器底边（容器高 0，底边在底栏上方），
-         面板自身 bottom:0 相对容器，再加 max-height 从底往上长 ——
-         最终顶边 = 容器底边 - 面板实际高度。
-         所以这里直接量「面板展开后会到哪」，跟画面下沿比一次：
-         只要顶边会高过画面底边，就是真遮挡，标记 overlay 让自动开机把它收掉。 */
-      const panelEl = document.querySelector('.sidebar');
-      if (panelEl && panelEl.classList.contains('open')) {
-        const pRect = panelEl.getBoundingClientRect();
-        if (pRect.top < cRect.bottom) {
-          document.documentElement.dataset.panelMode = 'overlay';
-        }
+        root.style.removeProperty('--panel-max-h');
+        root.dataset.panelMode = 'overlay';
       }
     };
-
     apply();
     const ro = new ResizeObserver(apply);
     ro.observe(area);
-    ro.observe(body);
+    ro.observe(canvas);
+    if (stackRef.current) ro.observe(stackRef.current);
     window.addEventListener('resize', apply);
     window.addEventListener('orientationchange', apply);
     return () => {
@@ -702,7 +663,7 @@ export default function App() {
       window.removeEventListener('resize', apply);
       window.removeEventListener('orientationchange', apply);
     };
-  }, []);
+  }, [renderMode]);
 
   /* 窄屏时侧栏是抽屉，默认**展开**——否则用户看不到「选择 ROM」按钮，
      会以为界面缺东西。桌面端这个状态无影响（侧栏本来常驻）。
@@ -739,33 +700,8 @@ export default function App() {
     return seen;
   }, [machines]);
 
-  /* 面板**实际盖住画面**时把它收起来。
-     开机 / 关机 / 复位都调一次 —— 按下这三个键说明要操作机器了，面板挡着就该让开。
-
-     判据直接复用上面那段布局实测的结论 dataset.panelMode，不另算一套：
-
-       'gap'      面板只长到画面下方的空隙里，**不遮挡** → 什么都不做
-       'overlay'  空隙不够，面板向上覆盖画面，**遮挡** → 收起
-
-     为什么不自量矩形：那段实测已经把 --panel-max-h（面板真实高度上限）、
-     触屏手柄、虚拟键盘占位都算进去了，是「布局最终效果」的唯一真相。
-     再写一套量法，迟早会和它对不上（同一个界面出现两种判断）。
-
-     为什么不用设备类型 / 宽度阈值：同一档宽度下布局还会变 ——
-     平板横屏、窄窗口笔记本、开着触屏手柄或虚拟键盘（会把面板顶高盖住画面），
-     靠「是不是手机」猜必然有猜错的情况。量出来的遮挡才是真遮挡。
-
-     桌面端天然不触发：侧栏是并排的常驻列，不盖画面，panelMode 那套只在窄屏生效，
-     桌面下为 'gap'（或不设），所以这里不会误收。 */
+  // 电源和复位操作后，仅收起会遮挡画面的浮层。
   const collapseDrawerIfCoveringScreen = useCallback(() => {
-    /* 桌面端直接跳过。它的侧栏是并排的常驻列，根本不存在「盖住画面」。
-
-       桌面端 .drawer 是 display:contents，没有自己的盒子，
-       getBoundingClientRect() 全 0，那段会算出 gap = 0 - 画面下沿 = 负数，
-       于是落入「空隙紧张」分支、panelMode 变成 'overlay'。
-       那个 'overlay' 对桌面毫无意义（桌面没有抽屉层），是测量方式的副产品。
-
-       所以先排除「没有抽屉」的情形：只要 .drawer 不是 fixed 浮层就不管。 */
     const drawer = document.querySelector('.drawer');
     if (!drawer || getComputedStyle(drawer).position !== 'fixed') return;
     if (document.documentElement.dataset.panelMode === 'overlay') {
@@ -1367,7 +1303,7 @@ export default function App() {
         <aside
           className={drawerOpen ? 'sidebar open' : 'sidebar'}
         >
-          <div className="sidebar-body" ref={panelBodyRef}>
+          <div className="sidebar-body">
           <div className="panel-category-tabs" role="tablist" aria-label="控制面板分类">
             {([
               ['machine', '机型'], ['control', '控制'], ['floppy', '软驱'],
