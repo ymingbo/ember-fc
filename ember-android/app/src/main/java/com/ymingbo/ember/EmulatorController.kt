@@ -741,15 +741,39 @@ class EmulatorController(private val context: Context) {
         }
     }
 
-    /**
-     * 鼠标事件（帧坐标 256x240）。[kind]：0 移动 1 按下 2 抬起。
-     *
-     * ⚠️ [dx]/[dy] 不是可选项，必须一起送。核心的 MouseInput 契约里
-     * 绝对坐标 x/y 与相对位移 dx/dy 是**并列的两套**：
-     *   · 裕兴学习机吃绝对坐标（自己算增量）
-     *   · 步步高 / 小霸王吃 dx/dy（MouseMotion::take 只读位移，x/y 完全不看）
-     * 只送 x/y 会让后两类机型的指针纹丝不动（步步高和小霸王鼠标动不了）。
-     */
+    private var capRemX = 0.0
+    private var capRemY = 0.0
+    private var capMask = 0
+
+    /** 捕获后只存在相对位移，使用与 Web Pointer Lock 相同的核心分支。 */
+    fun sendCapturedMove(sx: Double, sy: Double, mask: Int) = post {
+        val h = handle
+        if (h == 0L) return@post
+        capRemX += sx
+        capRemY += sy
+        val dx = capRemX.toInt()
+        val dy = capRemY.toInt()
+        capRemX -= dx
+        capRemY -= dy
+        if (mask != capMask) {
+            val kind = if ((mask and capMask.inv()) != 0) 1 else 2
+            capMask = mask
+            EmberNative.nativeSendMouse(h, kind, -1, -1, 0, 0, mask, 0, 0)
+        }
+        if (dx != 0 || dy != 0) {
+            EmberNative.nativeSendMouse(h, 0, -1, -1, dx, dy, mask, 0, 0)
+        }
+    }
+
+    fun releaseCapturedMouse() = post {
+        capRemX = 0.0
+        capRemY = 0.0
+        capMask = 0
+        val h = handle
+        if (h != 0L) EmberNative.nativeSendMouse(h, 4, -1, -1, 0, 0, 0, 0, 0)
+    }
+
+    /** 未捕获时同时提交帧坐标和相对位移，供不同机型读取。 */
     fun sendMouse(kind: Int, x: Int, y: Int, dx: Int = 0, dy: Int = 0, buttons: Int = 0,
                   hasPointer: Boolean = (x >= 0 && y >= 0)) {
         post {

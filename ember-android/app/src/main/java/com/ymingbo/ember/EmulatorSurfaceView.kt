@@ -33,6 +33,70 @@ class EmulatorSurfaceView @JvmOverloads constructor(
 
     var controller: EmulatorController? = null
 
+    internal var captureHost: WindowCaptureRoot? = null
+    var onRequestExitFullscreen: (() -> Unit)? = null
+    private val location = IntArray(2)
+    private var hoverPos: Pair<Int, Int>? = null
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        captureHost?.focus(this, hasFocus)
+    }
+
+    override fun onDetachedFromWindow() {
+        captureHost?.focus(this, false)
+        super.onDetachedFromWindow()
+    }
+
+    private fun mouseArea(): android.graphics.RectF {
+        val r = screenRect() ?: return android.graphics.RectF(activeRect())
+        return android.graphics.RectF(r[0] * width, r[1] * height, r[2] * width, r[3] * height)
+    }
+
+    internal fun onWindowHover(event: MotionEvent) {
+        if (!isShown || event.actionMasked != MotionEvent.ACTION_HOVER_MOVE) return
+        val emu = controller ?: return
+        getLocationOnScreen(location)
+        val x = event.rawX - location[0]
+        val y = event.rawY - location[1]
+        val area = mouseArea()
+        if (!area.contains(x, y)) {
+            hoverPos = null
+            return
+        }
+        val fx = ((x - area.left) * 256 / area.width()).toInt().coerceIn(0, 255)
+        val fy = ((y - area.top) * 240 / area.height()).toInt().coerceIn(0, 239)
+        val prev = hoverPos
+        hoverPos = fx to fy
+        emu.sendMouse(0, fx, fy, fx - (prev?.first ?: fx), fy - (prev?.second ?: fy), event.buttonState and 3, true)
+    }
+
+    internal fun onWindowCapturedPointer(event: MotionEvent): Boolean {
+        val emu = controller ?: return false
+        hoverPos = null
+        val mask = event.buttonState and 3
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                val area = mouseArea()
+                val sx = 256.0 / (if (area.width() > 0f) area.width() else width.coerceAtLeast(1).toFloat())
+                val sy = 240.0 / (if (area.height() > 0f) area.height() else height.coerceAtLeast(1).toFloat())
+                val pad = event.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD)
+                val ax = if (pad) MotionEvent.AXIS_RELATIVE_X else MotionEvent.AXIS_X
+                val ay = if (pad) MotionEvent.AXIS_RELATIVE_Y else MotionEvent.AXIS_Y
+                var x = event.getAxisValue(ax).toDouble()
+                var y = event.getAxisValue(ay).toDouble()
+                for (i in 0 until event.historySize) {
+                    x += event.getHistoricalAxisValue(ax, i)
+                    y += event.getHistoricalAxisValue(ay, i)
+                }
+                emu.sendCapturedMove(x * sx, y * sy, mask)
+            }
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> emu.sendCapturedMove(0.0, 0.0, mask)
+        }
+        return true
+    }
+
     /**
      * 渲染模式：false = 2D 平面（lockCanvas 直接贴图），true = 3D 电视（EGL + GLES2）。
      *
@@ -1238,6 +1302,13 @@ class EmulatorSurfaceView @JvmOverloads constructor(
      */
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE) && android.os.Build.VERSION.SDK_INT >= 26) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && mouseArea().contains(event.x, event.y)) {
+                hoverPos = null
+                return captureHost?.click() == true
+            }
+            if (panelPressedId == null && event.actionMasked != MotionEvent.ACTION_DOWN) return true
+        }
         val emu = controller ?: return false
         // 按当前模式的画面矩形换算：2D 是 4:3 内接框，3D 是整个视图
         val rect = activeRect()

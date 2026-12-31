@@ -366,6 +366,8 @@ class MainActivity : ComponentActivity() {
         }
         // 主动请求一次分发，保证 listener 立刻被调用、拿到初始状态。
         runCatching { androidx.core.view.ViewCompat.requestApplyInsets(window.decorView) }
+        // 保留 Compose 默认的输入法宿主，捕获监听由窗口和焦点画面共用。
+        windowCaptureRoot = WindowCaptureRoot(window.decorView)
         setContent {
             MaterialTheme {
                 EmulatorScreen(
@@ -377,19 +379,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var windowCaptureRoot: WindowCaptureRoot? = null
+    private var captureView: EmulatorSurfaceView? = null
+
+    fun attachCaptureSurface(view: EmulatorSurfaceView) {
+        captureView = view
+        view.captureHost = windowCaptureRoot
+        windowCaptureRoot?.attach(view)
+        view.onRequestExitFullscreen = { onLongPressEscape?.invoke() }
+    }
+
+    fun configureCapture(full: Boolean, modal: Boolean) {
+        windowCaptureRoot?.configure(full, modal)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         controller.shutdown()
     }
 
-    /**
-     * 熄屏 / 切后台：暂停音频输出。
-     *
-     * 系统暂停 AudioTrack 之后没有任何地方叫醒它，亮屏后画面照常跑但声音永久消失，
-     * 复位也救不回来（复位只重启核心，不重建音频通路）。
-     * 所以成对处理：onPause 暂停、onResume 恢复（必要时重建底层流）。
-     */
+    override fun onPointerCaptureChanged(hasCapture: Boolean) {
+        windowCaptureRoot?.changed(hasCapture)
+    }
+
+    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        val host = windowCaptureRoot
+        if (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE_RELATIVE) &&
+            host?.receive(event) == true) return true
+        if (!fullscreenActive && host?.captured() != true && event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) {
+            captureView?.onWindowHover(event)
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
     override fun onPause() {
+        windowCaptureRoot?.release()
         super.onPause()
         controller.pauseAudio()
     }
@@ -708,16 +732,12 @@ private fun EmulatorScreen(
         // 存档/读档、画面色彩与外设面板的状态（顶栏、画面区与面板共用）。
         var surfaceView by remember { mutableStateOf<EmulatorSurfaceView?>(null) }
 
-        /* ---- 全屏：隐藏系统栏 + 进入指针捕获 ----
-           捕获照 Web 版口径：全屏即捕获（系统光标消失、只收相对位移），
-           退出方式两种 —— 长按 Esc（不返回桌面）或单击鼠标中键。
-           Activity 的 dispatchKeyEvent 负责在全屏时吃掉 BACK/Esc，不让系统退出应用。 */
+        // 全屏自动捕获，窗口模式点击画面捕获。关于弹窗显示期间释放鼠标。
         val activity = romContext as? MainActivity ?: composeView.context as? MainActivity
-        LaunchedEffect(fullscreenOn) {
+        LaunchedEffect(fullscreenOn, showAbout) {
             activity?.setImmersiveFullscreen(fullscreenOn)
             activity?.setFullscreenActive(fullscreenOn)
-            /* 捕获的请求/释放放在 AndroidView 的 update 里做：
-               进出全屏时 AndroidView 会重建，这里拿到的 surfaceView 是旧实例。 */
+            activity?.configureCapture(fullscreenOn, showAbout)
         }
         /* 长按 Esc 退出全屏（Activity 层计时后回调到这里）。 */
         DisposableEffect(activity) {
@@ -943,6 +963,7 @@ private fun EmulatorScreen(
                             this.colorMode = colorMode
                             this.scanlines = scanlines
                             surfaceView = this
+                            activity?.attachCaptureSurface(this)
                         }
                     },
                     // update 块：Compose 状态变化时重新应用到 view 上。
@@ -1140,7 +1161,7 @@ private fun EmulatorScreen(
                 /* 画面全屏：只留模拟器画面，隐藏顶栏、功能键栏、
                    底栏、外设面板、toast 等一切其他内容；画面按自身比例居中，不溢出屏幕。
                    3D 电视用 TV_GRID_ASPECT，普通机器 4:3。背景纯黑，四周不留机身背板。
-                   退出：按系统返回键，或点一下画面。 */
+                   按系统返回键、长按 Esc 或单击鼠标中键退出。 */
                 BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                     val ratio = if (use3d) TV_GRID_ASPECT else 4f / 3f
                     val w = (maxHeight * ratio).coerceAtMost(maxWidth)
@@ -1148,8 +1169,7 @@ private fun EmulatorScreen(
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .size(width = w, height = h)
-                            .clickable { fullscreenOn = false },
+                            .size(width = w, height = h),
                     ) {
                         screenContent()
                     }

@@ -224,26 +224,16 @@ void YuxingMachine::input(const hw::InputEvent& event) {
 }
 
 void YuxingMachine::applyMouse(const hw::MouseInput& mouse) {
+  // 释放捕获时同时退出绝对定位并松开鼠标按键。
+  if (mouse.kind == hw::MouseKind::Leave) {
+    mouseMotion_.reset();
+    mouse_.releasePointer();
+    mouse_.move(0, 0, 0);
+    return;
+  }
   mouse_.setPacketMotion(mouse.packetMotion);
-  /* 【Web 移植补丁】两条路按 MouseInput::hasPointer 分流：
-     · 未捕获 Pointer Lock 时，Web 端置 hasPointer=true 并送画面坐标（mouse.x / mouse.y）——
-       这时交给 setPointer，由 MouseYuxing 自己算向目标逼近的位移，
-       快速甩动不会因单帧位移超限丢步；
-     · 已捕获（Pointer Lock 生效）时，Web 端置 hasPointer=false，只给 dx/dy ——
-       走上游原本的 move()，语义与桌面版完全一致（桌面版从不设 hasPointer）。
-
-     为什么用显式标志、不看 x/y 的数值：
-     **数值分不开两条路**。上游 MouseInput 的 x/y 默认就是 0，桌面版与全部上游测试
-     都只填 dx/dy、不碰 x/y；而画面左上角 (0, 0) 又是完全合法的坐标。
-     用 "x >= 0" 当判据会把每一个上游事件都判成绝对坐标，
-     位移被吞掉 —— 上游 yuxing-machine-test 的
-     MouseEventsFeedThePacketOfTheNextFrame 正是这样挂的（报 $60，丢位移）。
-
-     也不能用「本步位移是否为 0」判断：MouseMotion::take() 会把小数位移攒够
-     1 个单位才吐出，吐出时 dx/dy 基本都不为 0，用它当判据等于只剩位移一条路，
-     未捕获状态下画面里的鼠标就一动不动。
-     另外 x = -1 是前端约定的「无坐标」哨兵值，前端捕获态仍送它，
-     核心侧不看它了，但保留这个值不影响判断。 */
+  // 只有显式携带画面坐标的移动事件才使用绝对定位。
+  // 捕获模式使用相对位移，坐标默认值和零位移都不能用于区分这两条路径。
   if (mouse.kind == hw::MouseKind::Move && mouse.hasPointer) {
     /* 裕兴鼠标只有左右键。 */
     std::uint8_t pointerButtons = 0;

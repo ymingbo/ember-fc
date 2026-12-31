@@ -199,6 +199,11 @@ void BbgMachine::input(const hw::InputEvent& event) {
 }
 
 void BbgMachine::applyMouse(const hw::MouseInput& mouse) {
+  if (mouse.kind == hw::MouseKind::Leave) {
+    mouseMotion_.reset();
+    mouse_.move(0, 0, 0);
+    return;
+  }
   const std::optional<hardware::MouseStep> step = mouseMotion_.take(mouse);
   if (!step) return;
   std::uint8_t buttons = 0;
